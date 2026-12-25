@@ -1,0 +1,45 @@
+# ScreenRecorder
+
+A native Mac app, written in Swift, for recording the screen and making simple edits. The goal is to record, cut out what is not needed, add audio tracks, and save a file ready for YouTube.
+
+**Status:** in development. Recording works. Editing and MP4 export are not built yet.
+
+## What works now
+
+- Record a whole screen or a single window, together with computer audio
+- Save to any folder you choose, including on an external drive
+- Video is saved as a `.mov` file (HEVC video, AAC audio, up to 30 frames per second)
+- The recording is written to disk in parts, so a crash should lose only the last few seconds
+- Recording stops cleanly if the drive is almost full
+
+In a test recording of 1 h 28 min, every frame was readable, neither track had gaps, and the app's memory use peaked at 49 MB.
+
+## Privacy
+
+Recordings stay on your Mac. There is no server, account or data collection. The app is sandboxed and only gets access to screen recording and the folder you pick.
+
+## Build and run
+
+You need macOS 26 or later and Xcode 26. There is no ready-made download yet.
+
+1. Clone the repository and open `ScreenRecorder.xcodeproj` in Xcode.
+2. Press Cmd+R.
+3. Click **Allow Screen Recording**, turn on ScreenRecorder in System Settings, then relaunch the app.
+4. Choose what to record and where to save it, then click **Start Recording**.
+
+If macOS keeps asking for permission after a rebuild, quit the app and remove it from **Privacy & Security > Screen & System Audio Recording**. Then add the new build to that list, turn it on and relaunch.
+
+## Development plan
+
+Every stage ends with a working app. The next one starts only after the previous one is checked.
+
+- [x] **1. Foundation.** Xcode project, window and screen recording permission.
+- [x] **2. Recording.** Choose a screen or window, choose a save folder, start and stop.
+- [ ] **3. Trimming.** Preview, timeline, cutting pieces out, undo.
+- [ ] **4. Audio.** Record voice while watching the video, add existing files, set offset and volume.
+- [ ] **5. Export.** MP4 with a progress bar and cancel.
+- [ ] **6. Testing and build.** Failure tests, fixes and a build for everyday use.
+
+Effects, transitions and uploading to YouTube from the app are not part of the first version.
+
+[PLAN.md](PLAN.md) has the architecture, the check each stage must pass, and ideas for later.

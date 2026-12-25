@@ -23,7 +23,7 @@ struct TimelineRange: Equatable {
 
 /// Shows the whole recording with removed pieces dimmed.
 /// Click moves the playhead, drag selects, scroll moves along, pinch zooms.
-/// Added tracks are shown below the video and can be dragged.
+/// Pictures and added tracks are shown below the video and can be dragged. The ends of a picture can be dragged too.
 struct TimelineView: View {
     @EnvironmentObject private var editor: EditorModel
     @Binding var range: TimelineRange
@@ -40,6 +40,13 @@ struct TimelineView: View {
         var isMoving: Bool
         /// Set when an added track is dragged instead of making a selection.
         var track: UUID?
+        var layer: LayerPart?
+    }
+
+    private enum LayerPart {
+        case whole(UUID)
+        case start(UUID)
+        case end(UUID)
     }
 
     private static let rulerHeight = 18.0
@@ -47,8 +54,8 @@ struct TimelineView: View {
     private static let laneHeight = 20.0
     private static let edgeReach = 6.0
 
-    static func height(tracks: Int) -> Double {
-        rulerHeight + videoHeight + Double(tracks) * laneHeight
+    static func height(lanes: Int) -> Double {
+        rulerHeight + videoHeight + Double(lanes) * laneHeight
     }
 
     var body: some View {
@@ -88,15 +95,30 @@ struct TimelineView: View {
     private func down(at x: Double, y: Double, width: Double) {
         let time = time(at: x, width: width)
         let lane = Int(((y - Self.rulerHeight - Self.videoHeight) / Self.laneHeight).rounded(.down))
-        if editor.tracks.indices.contains(lane) {
-            let track = editor.tracks[lane]
+        let reach = Self.edgeReach / width * range.length
+        let layers = frontFirst
+        if layers.indices.contains(lane) {
+            let layer = layers[lane]
+            if let span = span(from: editor.editedStart(of: layer), length: layer.length),
+               time >= span.start - reach, time <= span.end + reach {
+                editor.select(layer: layer.id)
+                // On a very short bar the middle still moves the whole picture.
+                let edge = min(reach, span.length / 4)
+                let part: LayerPart = time < span.start + edge ? .start(layer.id)
+                    : time > span.end - edge ? .end(layer.id) : .whole(layer.id)
+                mouse.drag = Drag(startX: x, anchor: time - span.start, isMoving: false, layer: part)
+                return
+            }
+        }
+        if editor.tracks.indices.contains(lane - layers.count) {
+            let track = editor.tracks[lane - layers.count]
             if let span = span(of: track), time >= span.start, time <= span.end {
+                editor.selectedLayer = nil
                 editor.selectedTrack = track.id
                 mouse.drag = Drag(startX: x, anchor: time - span.start, isMoving: false, track: track.id)
                 return
             }
         }
-        let reach = Self.edgeReach / width * range.length
         if let selection = editor.selection, abs(selection.start - time) <= reach {
             mouse.drag = Drag(startX: x, anchor: selection.end, isMoving: false)
         } else if let selection = editor.selection, abs(selection.end - time) <= reach {
@@ -112,7 +134,7 @@ struct TimelineView: View {
             guard abs(x - current.startX) >= 3 else { return }
             current.isMoving = true
             mouse.drag = current
-            if current.track == nil {
+            if current.track == nil, current.layer == nil {
                 editor.pause()
                 editor.selectedCut = nil
             }
@@ -125,6 +147,14 @@ struct TimelineView: View {
             editor.dragTrack(track, toSource: time - current.anchor)
             return
         }
+        if let layer = current.layer {
+            switch layer {
+            case .whole(let id): editor.dragLayer(id, toSource: time - current.anchor)
+            case .start(let id): editor.dragLayer(id, end: false, toSource: time)
+            case .end(let id): editor.dragLayer(id, end: true, toSource: time)
+            }
+            return
+        }
         editor.selection = TimeSpan(start: min(current.anchor, time), end: max(current.anchor, time))
         editor.seek(to: time)
     }
@@ -132,12 +162,13 @@ struct TimelineView: View {
     private func up(at x: Double, width: Double) {
         defer { mouse.drag = nil }
         guard let drag = mouse.drag else { return }
-        if drag.track != nil {
+        if drag.track != nil || drag.layer != nil {
             if drag.isMoving { editor.endDrag() }
             return
         }
         guard !drag.isMoving else { return }
         editor.selectedTrack = nil
+        editor.selectedLayer = nil
         let time = time(at: x, width: width)
         editor.selectedCut = editor.cuts.cut(at: time)
         if editor.selectedCut != nil {
@@ -147,10 +178,16 @@ struct TimelineView: View {
         }
     }
 
-    /// Where a track is heard, in seconds of the original recording.
+    /// The front picture is at the top.
+    private var frontFirst: [PictureLayer] { editor.layers.reversed() }
+
     private func span(of track: AudioTrack) -> TimeSpan? {
-        let start = editor.editedStart(of: track)
-        let end = min(start + track.playedLength, editor.editedDuration)
+        span(from: editor.editedStart(of: track), length: track.playedLength)
+    }
+
+    /// Where something added is heard or seen, in seconds of the original recording.
+    private func span(from start: Double, length: Double) -> TimeSpan? {
+        let end = min(start + length, editor.editedDuration)
         guard end > start else { return nil }
         // The end is measured just before the edge, or it would jump over a cut that begins there.
         let last = editor.cuts.sourceTime(fromEdited: end - 0.001, duration: editor.duration)
@@ -196,23 +233,43 @@ struct TimelineView: View {
             context.stroke(Path(rect.insetBy(dx: 1, dy: 1)), with: .color(.yellow), lineWidth: 2)
         }
 
-        for (lane, track) in editor.tracks.enumerated() {
-            guard let span = span(of: track), var rect = box(span) else { continue }
+        func bar(_ name: String, _ span: TimeSpan?, lane: Int, color: Color, isDim: Bool, isSelected: Bool) {
+            guard let span, var rect = box(span) else { return }
             rect.origin.y = Self.rulerHeight + Self.videoHeight + Double(lane) * Self.laneHeight
             rect.size.height = Self.laneHeight - 3
-            let color: Color = track.isVoice ? .orange : .green
-            let isQuiet = track.isMuted || editor.missingTracks.contains(track.id)
             let shape = Path(roundedRect: rect, cornerRadius: 3)
-            context.fill(shape, with: .color(color.opacity(isQuiet ? 0.2 : 0.6)))
-            if editor.selectedTrack == track.id {
+            context.fill(shape, with: .color(color.opacity(isDim ? 0.2 : 0.6)))
+            if isSelected {
                 context.stroke(shape, with: .color(.primary), lineWidth: 1.5)
             }
             var inside = context
             inside.clip(to: shape)
             inside.draw(
-                Text(track.name).font(.caption2),
+                Text(name).font(.caption2),
                 at: CGPoint(x: rect.minX + 5, y: rect.midY),
                 anchor: .leading
+            )
+        }
+
+        let layers = frontFirst
+        for (lane, layer) in layers.enumerated() {
+            bar(
+                layer.name,
+                span(from: editor.editedStart(of: layer), length: layer.length),
+                lane: lane,
+                color: .purple,
+                isDim: editor.missingLayers.contains(layer.id),
+                isSelected: editor.selectedLayer == layer.id
+            )
+        }
+        for (index, track) in editor.tracks.enumerated() {
+            bar(
+                track.name,
+                span(of: track),
+                lane: layers.count + index,
+                color: track.isVoice ? .orange : .green,
+                isDim: track.isMuted || editor.missingTracks.contains(track.id),
+                isSelected: editor.selectedTrack == track.id
             )
         }
 

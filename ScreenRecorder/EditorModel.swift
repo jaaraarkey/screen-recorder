@@ -3,7 +3,7 @@ import AVFoundation
 import Combine
 import UniformTypeIdentifiers
 
-/// The open recording, its cuts, added sound and the preview player.
+/// The open recording, its cuts, added sound and pictures, and the preview player.
 /// All positions are in seconds of the original recording.
 @MainActor
 final class EditorModel: ObservableObject {
@@ -17,11 +17,15 @@ final class EditorModel: ObservableObject {
     @Published private(set) var voiceLevel: Float = 0
     @Published private(set) var export: ExportState?
     @Published private(set) var missingTracks: Set<UUID> = []
+    @Published private(set) var missingLayers: Set<UUID> = []
+    /// Pixels of the video, zero until the preview is ready.
+    @Published private(set) var videoSize = CGSize.zero
     @Published private var undone: [Edits] = []
     @Published private var history: [Edits] = []
     @Published var selection: TimeSpan?
     @Published var selectedCut: TimeSpan?
     @Published var selectedTrack: UUID?
+    @Published var selectedLayer: UUID?
 
     enum VoiceState {
         case idle
@@ -41,6 +45,7 @@ final class EditorModel: ObservableObject {
     private var asset: AVURLAsset?
     private var video: EditedVideo?
     private var trackAssets: [UUID: AVURLAsset] = [:]
+    private var images: [UUID: CGImage] = [:]
     private var exportTask: Task<Void, Never>?
     private var editsBeforeDrag: Edits?
     private var recorder: VoiceRecorder?
@@ -59,12 +64,23 @@ final class EditorModel: ObservableObject {
 
     static let frame = 1.0 / 30
     static let mostTracks = 8
+    static let mostLayers = 8
 
     var canUndo: Bool { !history.isEmpty }
     var canRedo: Bool { !undone.isEmpty }
     var edits: Edits { project?.edits ?? Edits() }
     var cuts: CutList { edits.cuts }
     var tracks: [AudioTrack] { edits.tracks }
+    var layers: [PictureLayer] { edits.layers }
+    var canAddLayer: Bool { project != nil && voice == .idle && layers.count < Self.mostLayers }
+    /// Pictures shown at the playhead, the front one last.
+    var visibleLayers: [PictureLayer] {
+        let now = editedPosition
+        return layers.filter { layer in
+            let start = editedStart(of: layer)
+            return now >= start - 0.001 && now < start + layer.length - 0.001 && images[layer.id] != nil
+        }
+    }
     var canAddTrack: Bool { project != nil && voice == .idle && tracks.count < Self.mostTracks }
     var editedDuration: Double { cuts.keptLength(duration: duration) }
     var editedPosition: Double { cuts.editedTime(fromSource: position) }
@@ -119,6 +135,7 @@ final class EditorModel: ObservableObject {
             project.videoName = url.lastPathComponent
             project.videoBookmark = bookmark
             for track in project.edits.tracks { await openFile(of: track, in: project.id) }
+            for layer in project.edits.layers { await openPicture(of: layer) }
 
             self.asset = asset
             duration = length.seconds
@@ -148,7 +165,11 @@ final class EditorModel: ObservableObject {
         video = nil
         trackAssets = [:]
         missingTracks = []
+        images = [:]
+        missingLayers = []
+        videoSize = .zero
         selectedTrack = nil
+        selectedLayer = nil
         duration = 0
         position = 0
         selection = nil
@@ -260,6 +281,7 @@ final class EditorModel: ObservableObject {
         selection = nil
         selectedCut = nil
         selectedTrack = nil
+        selectedLayer = nil
     }
 
     func cutSelection() {
@@ -310,19 +332,25 @@ final class EditorModel: ObservableObject {
     }
 
     private func apply(_ new: Edits) {
-        let needsRebuild = Self.withoutVolumes(new) != Self.withoutVolumes(edits)
+        let needsRebuild = Self.composed(new) != Self.composed(edits)
         project?.edits = new
         position = visible(position)
         message = nil
         save()
-        if needsRebuild { rebuild() } else { updateVolumes() }
+        if needsRebuild {
+            rebuild()
+        } else {
+            updateVolumes()
+            updateLayers()
+        }
     }
 
-    /// Volume changes do not need a new composition, so playback goes on.
-    private static func withoutVolumes(_ edits: Edits) -> Edits {
+    /// The part that needs a new composition. Volumes and pictures do not, so playback goes on.
+    private static func composed(_ edits: Edits) -> Edits {
         var plain = edits
         plain.videoVolume = 1
         plain.isVideoMuted = false
+        plain.layers = []
         for index in plain.tracks.indices {
             plain.tracks[index].volume = 1
             plain.tracks[index].isMuted = false
@@ -430,6 +458,153 @@ final class EditorModel: ObservableObject {
         change(to: new)
     }
 
+    // MARK: - Pictures
+
+    func choosePictures() {
+        guard canAddLayer else { return }
+        pause()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic]
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose pictures to show at the playhead"
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        Task { await addPictures(urls) }
+    }
+
+    func addPictures(_ urls: [URL]) async {
+        guard canAddLayer, videoSize.width > 0, let id = project?.id else { return }
+        var added: [PictureLayer] = []
+        var problem: String?
+        for url in urls {
+            guard layers.count + added.count < Self.mostLayers else {
+                problem = "A video can have up to \(Self.mostLayers) pictures."
+                break
+            }
+            do {
+                var layer = PictureLayer(
+                    name: url.deletingPathExtension().lastPathComponent,
+                    bookmark: try ProjectStore.bookmark(for: url),
+                    start: position,
+                    length: 5,
+                    width: 1,
+                    aspect: 1
+                )
+                guard let image = await openPicture(of: layer) else {
+                    missingLayers.remove(layer.id)
+                    throw RecorderError.notAPicture(url.lastPathComponent)
+                }
+                let size = CGSize(width: image.width, height: image.height)
+                layer.width = PictureLayer.startingWidth(of: size, in: videoSize)
+                layer.aspect = size.width / size.height
+                added.append(layer)
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+        // The project could have been closed or changed while the files were loading.
+        guard project?.id == id, voice == .idle, export == nil else { return }
+        var new = edits
+        new.layers += added
+        change(to: new)
+        if let last = added.last { select(layer: last.id) }
+        if let problem { message = problem }
+    }
+
+    /// Opens the file behind a layer. A missing file keeps its layer, only without a picture.
+    @discardableResult
+    private func openPicture(of layer: PictureLayer) async -> CGImage? {
+        var image: CGImage?
+        if let url = ProjectStore.resolve(layer.bookmark) {
+            let hasAccess = url.startAccessingSecurityScopedResource()
+            image = await Task.detached { PictureFile.load(url) }.value
+            if hasAccess { url.stopAccessingSecurityScopedResource() }
+        }
+        if let image { images[layer.id] = image } else { missingLayers.insert(layer.id) }
+        return image
+    }
+
+    func select(layer id: UUID) {
+        clearSelection()
+        selectedLayer = id
+    }
+
+    func deleteLayer(_ id: UUID) {
+        guard voice == .idle else { return }
+        var new = edits
+        new.layers.removeAll { $0.id == id }
+        if selectedLayer == id { selectedLayer = nil }
+        change(to: new)
+    }
+
+    /// Moves a picture one step towards the front, or back.
+    func reorderLayer(_ id: UUID, toFront: Bool) {
+        guard canReorder(id, toFront: toFront), let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        var new = edits
+        new.layers.swapAt(index, index + (toFront ? 1 : -1))
+        change(to: new)
+    }
+
+    func canReorder(_ id: UUID, toFront: Bool) -> Bool {
+        voice == .idle && layers.count > 1 && (toFront ? layers.last : layers.first)?.id != id
+    }
+
+    /// Start of a layer in seconds of the edited video.
+    func editedStart(of layer: PictureLayer) -> Double {
+        cuts.editedTime(fromSource: layer.start)
+    }
+
+    func setLayer(_ id: UUID, start: Double? = nil, length: Double? = nil) {
+        guard voice == .idle, let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        var new = edits
+        if let start {
+            let edited = min(max(0, start), max(0, editedDuration - Self.frame))
+            new.layers[index].start = cuts.sourceTime(fromEdited: edited, duration: duration)
+        }
+        if let length { new.layers[index].length = max(PictureLayer.shortest, length) }
+        change(to: new)
+    }
+
+    func dragLayer(_ id: UUID, center: CGPoint, width: Double? = nil) {
+        guard beginDrag(), let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        project?.edits.layers[index].place(center: center, width: width ?? layers[index].width)
+        updateLayers()
+    }
+
+    func dragLayer(_ id: UUID, toSource time: Double) {
+        guard beginDrag(), let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        project?.edits.layers[index].start = visible(min(max(0, time), duration - Self.frame))
+        updateLayers()
+    }
+
+    /// Moves one end of a layer on the timeline while the other one stays.
+    func dragLayer(_ id: UUID, end isEnd: Bool, toSource time: Double) {
+        guard beginDrag(), let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        let start = editedStart(of: layers[index])
+        let target = cuts.editedTime(fromSource: visible(min(max(0, time), duration)))
+        if isEnd {
+            project?.edits.layers[index].length = max(PictureLayer.shortest, target - start)
+        } else {
+            let end = start + layers[index].length
+            let edited = min(target, end - PictureLayer.shortest)
+            project?.edits.layers[index].start = cuts.sourceTime(fromEdited: edited, duration: duration)
+            project?.edits.layers[index].length = end - edited
+        }
+        updateLayers()
+    }
+
+    private var pictures: [EditedVideo.Picture] {
+        layers.compactMap { layer in
+            images[layer.id].map { EditedVideo.Picture(layer: layer, image: $0, start: editedStart(of: layer)) }
+        }
+    }
+
+    private func updateLayers() {
+        player.currentItem?.videoComposition = video?.drawing(pictures)
+    }
+
+    // MARK: - Dragging
+
     // Sliders and dragged tracks change many times per second. Only the whole move is saved and undone.
 
     func dragVolume(_ id: UUID?, to volume: Double) {
@@ -520,6 +695,9 @@ final class EditorModel: ObservableObject {
         if let missing = tracks.first(where: { missingTracks.contains($0.id) }) {
             throw RecorderError.missingSound(missing.name)
         }
+        if let missing = layers.first(where: { missingLayers.contains($0.id) }) {
+            throw RecorderError.missingPicture(missing.name)
+        }
         let video = try await EditedVideo.build(
             from: asset,
             keeping: cuts.kept(duration: duration),
@@ -544,6 +722,7 @@ final class EditorModel: ObservableObject {
         let exporter = try await VideoExporter(
             composition: video.composition,
             mix: video.mix(for: edits),
+            drawing: video.drawing(pictures),
             to: draft
         ) { progress in
             Task { @MainActor [weak self] in
@@ -732,9 +911,11 @@ final class EditorModel: ObservableObject {
                 let video = try await EditedVideo.build(from: asset, keeping: pieces, adding: sounds)
                 guard !Task.isCancelled else { return }
                 self.video = video
+                videoSize = video.size
                 let item = AVPlayerItem(asset: video.composition)
                 item.audioTimePitchAlgorithm = .varispeed
                 item.audioMix = video.mix(for: edits)
+                item.videoComposition = video.drawing(pictures)
                 player.replaceCurrentItem(with: item)
                 isRebuilding = false
                 seek(to: position)

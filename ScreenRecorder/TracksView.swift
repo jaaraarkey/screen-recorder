@@ -1,15 +1,21 @@
 import SwiftUI
 
-/// Volume, position and removal of every sound: the video's own and the added ones.
+/// Settings of everything added to the video, and the volume of its own sound.
 struct TracksView: View {
     @EnvironmentObject private var editor: EditorModel
 
     private static let rowHeight = 28.0
     private static let mostVisible = 4
 
+    private var rows: Int { editor.layers.count + editor.tracks.count + 1 }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                // The front picture is at the top, the same as on the timeline.
+                ForEach(editor.layers.reversed()) { layer in
+                    row(layer)
+                }
                 HStack(spacing: 10) {
                     name("Video sound", icon: "film", isMissing: false)
                     Spacer()
@@ -23,7 +29,7 @@ struct TracksView: View {
                 }
             }
         }
-        .frame(height: Double(min(editor.tracks.count + 1, Self.mostVisible)) * Self.rowHeight)
+        .frame(height: Double(min(rows, Self.mostVisible)) * Self.rowHeight)
         .disabled(editor.voice != .idle)
     }
 
@@ -33,7 +39,11 @@ struct TracksView: View {
             name(track.name, icon: track.isVoice ? "mic" : "music.note", isMissing: isMissing)
             Spacer()
             Text("Starts at").foregroundStyle(.secondary)
-            TimeField(seconds: editor.editedStart(of: track), label: "Start of \(track.name)") {
+            TimeField(
+                seconds: editor.editedStart(of: track),
+                label: "Start of \(track.name)",
+                help: "Start of the track in the edited video"
+            ) {
                 editor.moveTrack(track.id, toEdited: $0)
             }
             volume(track.id, track.volume, isMuted: track.isMuted, of: track.name)
@@ -49,7 +59,51 @@ struct TracksView: View {
             in: RoundedRectangle(cornerRadius: 5)
         )
         .contentShape(Rectangle())
-        .onTapGesture { editor.selectedTrack = track.id }
+        .onTapGesture {
+            editor.selectedLayer = nil
+            editor.selectedTrack = track.id
+        }
+    }
+
+    private func row(_ layer: PictureLayer) -> some View {
+        HStack(spacing: 10) {
+            name(layer.name, icon: "photo", isMissing: editor.missingLayers.contains(layer.id))
+            Spacer()
+            Text("Starts at").foregroundStyle(.secondary)
+            TimeField(
+                seconds: editor.editedStart(of: layer),
+                label: "Start of \(layer.name)",
+                help: "When the picture appears in the edited video"
+            ) { editor.setLayer(layer.id, start: $0) }
+            Text("Lasts").foregroundStyle(.secondary)
+            TimeField(
+                seconds: layer.length,
+                label: "Length of \(layer.name)",
+                help: "How long the picture stays"
+            ) { editor.setLayer(layer.id, length: $0) }
+            orderButton(layer, "Bring \(layer.name) forward", icon: "square.2.layers.3d.top.filled", toFront: true)
+            orderButton(layer, "Send \(layer.name) backward", icon: "square.2.layers.3d.bottom.filled", toFront: false)
+            Button("Delete \(layer.name)", systemImage: "trash") { editor.deleteLayer(layer.id) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .frame(width: 24)
+                .help("Remove this picture from the video")
+        }
+        .frame(height: Self.rowHeight)
+        .background(
+            editor.selectedLayer == layer.id ? Color.accentColor.opacity(0.15) : .clear,
+            in: RoundedRectangle(cornerRadius: 5)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { editor.select(layer: layer.id) }
+    }
+
+    private func orderButton(_ layer: PictureLayer, _ title: String, icon: String, toFront: Bool) -> some View {
+        Button(title, systemImage: icon) { editor.reorderLayer(layer.id, toFront: toFront) }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .disabled(!editor.canReorder(layer.id, toFront: toFront))
+            .help(toFront ? "Move in front of the next picture" : "Move behind the next picture")
     }
 
     private func name(_ text: String, icon: String, isMissing: Bool) -> some View {
@@ -96,6 +150,7 @@ struct TracksView: View {
 private struct TimeField: View {
     let seconds: Double
     let label: String
+    let help: String
     let onChange: (Double) -> Void
 
     @State private var text = ""
@@ -112,7 +167,7 @@ private struct TimeField: View {
             .onChange(of: seconds) { _, new in text = TimeText.long(new) }
             .onSubmit { isFocused = false }
             .onChange(of: isFocused) { _, focused in if !focused { commit() } }
-            .help("Start of the track in the edited video")
+            .help(help)
     }
 
     private func commit() {

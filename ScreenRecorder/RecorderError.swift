@@ -12,6 +12,9 @@ enum RecorderError: LocalizedError {
     case cannotPlay
     case microphoneDenied
     case missingSound(String)
+    case missingPicture(String)
+    case notAPicture(String)
+    case cannotDraw
     case noSpaceToExport(Int64)
     case exportOverSource
     case damagedVideo
@@ -40,6 +43,12 @@ enum RecorderError: LocalizedError {
             return "The video could not be played, so the voice was not recorded."
         case .missingSound(let name):
             return "The audio file of the track \"\(name)\" was not found. Connect its drive and reopen the recording, or delete the track."
+        case .missingPicture(let name):
+            return "The picture \"\(name)\" was not found. Connect its drive and reopen the recording, or delete the layer."
+        case .notAPicture(let name):
+            return "\"\(name)\" could not be opened as a picture."
+        case .cannotDraw:
+            return "A picture could not be drawn over the video."
         case .noSpaceToExport(let bytes):
             return "The video may need up to \(bytes.formatted(.byteCount(style: .file))) of free space. Free up space or choose another folder."
         case .damagedVideo:

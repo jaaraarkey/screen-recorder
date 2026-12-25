@@ -2,8 +2,8 @@ import Foundation
 
 /// The edits of one recording. The video file itself is never changed.
 struct EditProject: Codable {
-    /// 1: cuts. 2: audio tracks.
-    static let currentVersion = 2
+    /// 1: cuts. 2: audio tracks. 3: picture layers.
+    static let currentVersion = 3
 
     var version = EditProject.currentVersion
     var id = UUID()
@@ -13,7 +13,7 @@ struct EditProject: Codable {
     var edits = Edits()
 
     private enum CodingKeys: String, CodingKey {
-        case version, id, videoName, videoBookmark, cuts, tracks, videoVolume, isVideoMuted
+        case version, id, videoName, videoBookmark, cuts, tracks, layers, videoVolume, isVideoMuted
     }
 
     init(videoName: String, videoBookmark: Data) {
@@ -21,7 +21,7 @@ struct EditProject: Codable {
         self.videoBookmark = videoBookmark
     }
 
-    /// Projects saved by older versions have no audio fields.
+    /// Projects saved by older versions have no fields for audio and layers.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let savedVersion = try values.decode(Int.self, forKey: .version)
@@ -37,6 +37,7 @@ struct EditProject: Codable {
         videoBookmark = try values.decode(Data.self, forKey: .videoBookmark)
         edits.cuts = try values.decode(CutList.self, forKey: .cuts)
         edits.tracks = try values.decodeIfPresent([AudioTrack].self, forKey: .tracks) ?? []
+        edits.layers = try values.decodeIfPresent([PictureLayer].self, forKey: .layers) ?? []
         edits.videoVolume = try values.decodeIfPresent(Double.self, forKey: .videoVolume) ?? 1
         edits.isVideoMuted = try values.decodeIfPresent(Bool.self, forKey: .isVideoMuted) ?? false
     }
@@ -49,6 +50,7 @@ struct EditProject: Codable {
         try values.encode(videoBookmark, forKey: .videoBookmark)
         try values.encode(edits.cuts, forKey: .cuts)
         try values.encode(edits.tracks, forKey: .tracks)
+        try values.encode(edits.layers, forKey: .layers)
         try values.encode(edits.videoVolume, forKey: .videoVolume)
         try values.encode(edits.isVideoMuted, forKey: .isVideoMuted)
     }

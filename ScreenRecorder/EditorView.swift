@@ -16,10 +16,11 @@ struct EditorView: View {
             PlayerView(player: editor.player)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
+                .overlay { LayerCanvas(editor: editor) }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             playback
             TimelineView(range: $range)
-                .frame(height: TimelineView.height(tracks: editor.tracks.count))
+                .frame(height: TimelineView.height(lanes: editor.layers.count + editor.tracks.count))
             tools
             Divider()
             soundTools
@@ -41,7 +42,7 @@ struct EditorView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in
             microphones = Microphone.all()
         }
-        .onChange(of: editor.tracks.count) {
+        .onChange(of: editor.tracks.count + editor.layers.count) {
             // A new time field must not take the keyboard from the editor.
             DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
@@ -152,6 +153,9 @@ struct EditorView: View {
                 Button("Add Audio File…", systemImage: "plus") { editor.chooseSounds() }
                     .disabled(!editor.canAddTrack)
                     .help("Add music or other sound at the playhead")
+                Button("Add Picture…", systemImage: "photo") { editor.choosePictures() }
+                    .disabled(!editor.canAddLayer)
+                    .help("Show a logo, screenshot or other picture over the video at the playhead")
             case .starting:
                 ProgressView().controlSize(.small)
                 Text("Starting the microphone…")
@@ -253,6 +257,8 @@ struct EditorView: View {
             editor.cutSelection()
         } else if let track = editor.selectedTrack {
             editor.deleteTrack(track)
+        } else if let layer = editor.selectedLayer {
+            editor.deleteLayer(layer)
         }
     }
 }

@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 
 /// Writes the edited video to an MP4 with the formats YouTube recommends: H.264 and AAC, ready to stream.
 final class VideoExporter: @unchecked Sendable {
@@ -24,13 +25,15 @@ final class VideoExporter: @unchecked Sendable {
     init(
         composition: AVComposition,
         mix: AVAudioMix,
+        drawing: AVVideoComposition? = nil,
         to url: URL,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws {
         guard let video = try await composition.loadTracks(withMediaType: .video).first else {
             throw RecorderError.notAVideo
         }
-        let (size, transform) = try await video.load(.naturalSize, .preferredTransform)
+        let (naturalSize, transform) = try await video.load(.naturalSize, .preferredTransform)
+        let size = drawing?.renderSize ?? naturalSize
         duration = composition.duration
         self.onProgress = onProgress
         reader = try AVAssetReader(asset: composition)
@@ -38,9 +41,17 @@ final class VideoExporter: @unchecked Sendable {
         // Puts the index at the beginning, so YouTube can start processing during the upload.
         writer.shouldOptimizeForNetworkUse = true
 
-        let picture = AVAssetReaderTrackOutput(track: video, outputSettings: [
+        let format = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        ])
+        ]
+        let picture: AVAssetReaderOutput
+        if let drawing {
+            let drawn = AVAssetReaderVideoCompositionOutput(videoTracks: [video], videoSettings: format)
+            drawn.videoComposition = drawing
+            picture = drawn
+        } else {
+            picture = AVAssetReaderTrackOutput(track: video, outputSettings: format)
+        }
         let encoder = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             // H.264 needs even sizes.
@@ -58,7 +69,8 @@ final class VideoExporter: @unchecked Sendable {
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
             ]
         ])
-        encoder.transform = transform
+        // Drawn frames are already the right way up.
+        encoder.transform = drawing == nil ? transform : .identity
         try add(picture, to: encoder)
 
         let sounds = try await composition.loadTracks(withMediaType: .audio)
@@ -158,6 +170,8 @@ private final class Step: @unchecked Sendable {
     private let output: AVAssetReaderOutput
     private let input: AVAssetWriterInput
     private let queue = DispatchQueue(label: "be.jaar.ScreenRecorder.export", qos: .userInitiated)
+    /// Read before every sample: the loop below can keep the queue busy until the end of the video.
+    private let isStopped = OSAllocatedUnfairLock(initialState: false)
     private var isFinished = false
     private var onFinish: (() -> Void)?
 
@@ -174,7 +188,10 @@ private final class Step: @unchecked Sendable {
                 self.onFinish = { done.resume() }
                 self.input.requestMediaDataWhenReady(on: self.queue) {
                     while !self.isFinished, self.input.isReadyForMoreMediaData {
-                        guard let sample = self.output.copyNextSampleBuffer(), self.input.append(sample) else {
+                        guard !self.isStopped.withLock({ $0 }),
+                              let sample = self.output.copyNextSampleBuffer(),
+                              self.input.append(sample)
+                        else {
                             return self.finish()
                         }
                         onSample(sample)
@@ -185,6 +202,7 @@ private final class Step: @unchecked Sendable {
     }
 
     func stop() {
+        isStopped.withLock { $0 = true }
         queue.async { self.finish() }
     }
 

@@ -37,6 +37,8 @@ struct AudioTrack: Codable, Equatable, Identifiable {
 struct Edits: Equatable {
     var cuts = CutList()
     var tracks: [AudioTrack] = []
+    /// The last one is in front.
+    var layers: [PictureLayer] = []
     /// Volume of the sound recorded together with the video.
     var videoVolume = 1.0
     var isVideoMuted = false

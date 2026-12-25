@@ -15,7 +15,10 @@ struct ScreenRecorderApp: App {
                 .environmentObject(recorder)
                 .environmentObject(editor)
                 .frame(minWidth: 520, minHeight: 400)
-                .onAppear { appDelegate.recorder = recorder }
+                .onAppear {
+                    appDelegate.recorder = recorder
+                    appDelegate.editor = editor
+                }
         }
         .commands {
             // Always enabled: SwiftUI does not refresh disabled menu items reliably.
@@ -33,11 +36,15 @@ struct ScreenRecorderApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var recorder: RecorderModel?
+    var editor: EditorModel?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let recorder, recorder.phase != .idle else { return .terminateNow }
+        let isRecording = recorder.map { $0.phase != .idle } ?? false
+        let isRecordingVoice = editor.map { $0.voice != .idle } ?? false
+        guard isRecording || isRecordingVoice else { return .terminateNow }
         Task { @MainActor in
-            await recorder.finishBeforeQuit()
+            await recorder?.finishBeforeQuit()
+            await editor?.finishBeforeQuit()
             NSApplication.shared.terminate(nil)
         }
         return .terminateCancel

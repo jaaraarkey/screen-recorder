@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import AVKit
 import SwiftUI
 
@@ -6,6 +7,8 @@ struct EditorView: View {
     @EnvironmentObject private var editor: EditorModel
     @State private var range = TimelineRange()
     @State private var keyMonitor: Any?
+    @State private var microphones: [Microphone] = []
+    @AppStorage("microphone") private var microphone = ""
 
     var body: some View {
         VStack(spacing: 12) {
@@ -16,17 +19,31 @@ struct EditorView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             playback
             TimelineView(range: $range)
-                .frame(height: 70)
+                .frame(height: TimelineView.height(tracks: editor.tracks.count))
             tools
+            Divider()
+            soundTools
+            TracksView()
             if let message = editor.message {
                 Text(message).foregroundStyle(.red)
             }
         }
         .padding(16)
-        .frame(minWidth: 760, minHeight: 560)
+        .frame(minWidth: 760, minHeight: 660)
         .onAppear {
             range = TimelineRange(start: 0, length: max(editor.duration, 0.1))
             startKeys()
+            microphones = Microphone.all()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
+            microphones = Microphone.all()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in
+            microphones = Microphone.all()
+        }
+        .onChange(of: editor.tracks.count) {
+            // A new time field must not take the keyboard from the editor.
+            DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
         .onChange(of: editor.position) { _, position in follow(position) }
         .onDisappear { stopKeys() }
@@ -37,6 +54,7 @@ struct EditorView: View {
     private var header: some View {
         HStack {
             Button("Back", systemImage: "chevron.left") { editor.close() }
+                .disabled(editor.voice != .idle)
             Spacer()
             Text(editor.project?.videoName ?? "")
                 .font(.headline)
@@ -44,10 +62,10 @@ struct EditorView: View {
                 .truncationMode(.middle)
             Spacer()
             Button("Undo", systemImage: "arrow.uturn.backward") { editor.undo() }
-                .disabled(!editor.canUndo)
+                .disabled(!editor.canUndo || editor.voice != .idle)
                 .help("Undo (Cmd+Z)")
             Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }
-                .disabled(!editor.canRedo)
+                .disabled(!editor.canRedo || editor.voice != .idle)
                 .help("Redo (Shift+Cmd+Z)")
         }
     }
@@ -106,6 +124,59 @@ struct EditorView: View {
         .lineLimit(1)
     }
 
+    private var soundTools: some View {
+        HStack(spacing: 12) {
+            switch editor.voice {
+            case .idle:
+                Button("Record Voice", systemImage: "mic.fill") {
+                    Task { await editor.startVoice(microphone: chosenMicrophone) }
+                }
+                .disabled(!editor.canAddTrack)
+                .help("Play the video from the playhead and record your voice. Use headphones, or the microphone will hear the video.")
+                Picker("Microphone", selection: $microphone) {
+                    Text("Default Microphone").tag("")
+                    ForEach(microphones) { Text($0.name).tag($0.id) }
+                    if !microphone.isEmpty, chosenMicrophone == nil {
+                        Text("Not connected").tag(microphone)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 220)
+                Button("Add Audio File…", systemImage: "plus") { editor.chooseSounds() }
+                    .disabled(!editor.canAddTrack)
+                    .help("Add music or other sound at the playhead")
+            case .starting:
+                ProgressView().controlSize(.small)
+                Text("Starting the microphone…")
+            case .recording:
+                Button("Stop Recording", systemImage: "stop.fill") { Task { await editor.stopVoice() } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .help("Stop recording your voice (Space)")
+                ProgressView(value: level)
+                    .frame(width: 140)
+                    .accessibilityLabel("Microphone level")
+                Text("Recording your voice").foregroundStyle(.secondary)
+            case .finishing:
+                ProgressView().controlSize(.small)
+                Text("Saving…")
+            }
+            Spacer()
+        }
+        .lineLimit(1)
+        .frame(height: 26)
+    }
+
+    private var chosenMicrophone: String? {
+        microphones.contains { $0.id == microphone } ? microphone : nil
+    }
+
+    /// Loudness from -50 dB to 0 dB as 0 to 1.
+    private var level: Double {
+        let decibels = 20 * log10(Double(max(editor.voiceLevel, 0.00001)))
+        return min(max(0, 1 + decibels / 50), 1)
+    }
+
     // MARK: - Zoom
 
     /// 0 shows the whole recording, 1 shows a few seconds.
@@ -148,7 +219,8 @@ struct EditorView: View {
 
     private func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control])
-        guard NSApp.modalWindow == nil else { return false }
+        // Typing a time must not cut or play anything.
+        guard NSApp.modalWindow == nil, !(event.window?.firstResponder is NSText) else { return false }
         // The Z key moves between layouts, so it is matched by letter. "я" is the same key in Cyrillic.
         if flags == .command, ["z", "я"].contains(event.charactersIgnoringModifiers?.lowercased()) {
             if event.modifierFlags.contains(.shift) { editor.redo() } else { editor.undo() }
@@ -162,11 +234,19 @@ struct EditorView: View {
         case 124: editor.step(step)
         case 34: editor.setStart()
         case 31: editor.setEnd()
-        case 51, 117: editor.cutSelection()
-        case 53: editor.clearSelection()
+        case 51, 117: deleteSelected()
+        case 53: if editor.voice == .idle { editor.clearSelection() } else { editor.togglePlay() }
         default: return false
         }
         return true
+    }
+
+    private func deleteSelected() {
+        if editor.selection != nil {
+            editor.cutSelection()
+        } else if let track = editor.selectedTrack {
+            editor.deleteTrack(track)
+        }
     }
 }
 

@@ -38,7 +38,9 @@ Every stage ends with a working app. The next one starts only after the previous
 - [x] **3. Trimming.** Preview, timeline, cutting pieces out, undo. Done when edits survive an app restart.
   - Checked on 2026-12-25: cutting, restoring, undo, playback across cuts and reopening after a restart passed automated checks on a test video.
   - Cutting and sound sync were also confirmed by hand on a real recording.
-- [ ] **4. Audio.** Record voice while watching the video, add existing files, offset, volume. Done when audio stays in sync to the end of a one-hour video.
+- [x] **4. Audio.** Record voice while watching the video, add existing files, offset, volume. Done when audio stays in sync to the end of a one-hour video.
+  - Checked on 2026-12-25. In a simulated one-hour voice recording, with the microphone and the player running at slightly different speeds, the voice stayed within 2 ms of the picture.
+  - Sync was also confirmed by hand with a real microphone.
 - [ ] **5. Export.** MP4 with a progress bar and cancel. Done when YouTube accepts the video without errors.
 - [ ] **6. Testing and build.** Failure tests, fixes, a build for everyday use.
 
@@ -58,3 +60,4 @@ New ideas go here and wait until the plan is finished.
 - [ ] Webcam bubble in the corner
 - [ ] Upload to YouTube from the app
 - [ ] Interface language choice: Ukrainian or English
+- [ ] Full mixer: equalizer and effects for each track

@@ -3,7 +3,7 @@ import AVFoundation
 import Combine
 import UniformTypeIdentifiers
 
-/// The open recording, its cuts and the preview player.
+/// The open recording, its cuts, added sound and the preview player.
 /// All positions are in seconds of the original recording.
 @MainActor
 final class EditorModel: ObservableObject {
@@ -13,14 +13,33 @@ final class EditorModel: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     @Published private(set) var message: String?
-    @Published private var undone: [CutList] = []
-    @Published private var history: [CutList] = []
+    @Published private(set) var voice: VoiceState = .idle
+    @Published private(set) var voiceLevel: Float = 0
+    @Published private(set) var missingTracks: Set<UUID> = []
+    @Published private var undone: [Edits] = []
+    @Published private var history: [Edits] = []
     @Published var selection: TimeSpan?
     @Published var selectedCut: TimeSpan?
+    @Published var selectedTrack: UUID?
+
+    enum VoiceState {
+        case idle
+        case starting
+        case recording
+        case finishing
+    }
 
     let player = AVPlayer()
 
     private var asset: AVURLAsset?
+    private var video: EditedVideo?
+    private var trackAssets: [UUID: AVURLAsset] = [:]
+    private var editsBeforeDrag: Edits?
+    private var recorder: VoiceRecorder?
+    private var voiceFileName = ""
+    private var playedFrom = 0.0
+    private var firstPlayed: VoiceTiming.Mark?
+    private var lastPlayed: VoiceTiming.Mark?
     private var openedURLs: [URL] = []
     private var rebuildTask: Task<Void, Never>?
     private var pendingSeek: Double?
@@ -31,10 +50,14 @@ final class EditorModel: ObservableObject {
     private var statusObserver: AnyCancellable?
 
     static let frame = 1.0 / 30
+    static let mostTracks = 8
 
     var canUndo: Bool { !history.isEmpty }
     var canRedo: Bool { !undone.isEmpty }
-    var cuts: CutList { project?.cuts ?? CutList() }
+    var edits: Edits { project?.edits ?? Edits() }
+    var cuts: CutList { edits.cuts }
+    var tracks: [AudioTrack] { edits.tracks }
+    var canAddTrack: Bool { project != nil && voice == .idle && tracks.count < Self.mostTracks }
     var editedDuration: Double { cuts.keptLength(duration: duration) }
     var editedPosition: Double { cuts.editedTime(fromSource: position) }
 
@@ -80,15 +103,12 @@ final class EditorModel: ObservableObject {
             guard tracks.contains(where: { $0.mediaType == .video }), length.seconds > 0 else {
                 throw RecorderError.notAVideo
             }
-            let bookmark = try url.bookmarkData(
-                options: .withSecurityScope,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
+            let bookmark = try ProjectStore.bookmark(for: url)
             var project = ProjectStore.find(for: url)
                 ?? EditProject(videoName: url.lastPathComponent, videoBookmark: bookmark)
             project.videoName = url.lastPathComponent
             project.videoBookmark = bookmark
+            for track in project.edits.tracks { await openFile(of: track, in: project.id) }
 
             self.asset = asset
             duration = length.seconds
@@ -102,6 +122,9 @@ final class EditorModel: ObservableObject {
     }
 
     func close() {
+        guard voice == .idle else { return }
+        endDrag()
+        if let project { ProjectStore.trashUnusedVoice(of: project) }
         rebuildTask?.cancel()
         rebuildTask = nil
         isRebuilding = false
@@ -112,6 +135,10 @@ final class EditorModel: ObservableObject {
         undone = []
         project = nil
         asset = nil
+        video = nil
+        trackAssets = [:]
+        missingTracks = []
+        selectedTrack = nil
         duration = 0
         position = 0
         selection = nil
@@ -125,6 +152,10 @@ final class EditorModel: ObservableObject {
 
     func togglePlay() {
         guard project != nil else { return }
+        guard voice == .idle else {
+            Task { await stopVoice() }
+            return
+        }
         if player.timeControlStatus != .paused || playAfterSeek {
             pause()
             return
@@ -144,13 +175,14 @@ final class EditorModel: ObservableObject {
     }
 
     func step(_ seconds: Double) {
+        guard voice == .idle else { return }
         pause()
         let edited = min(max(0, editedPosition + seconds), editedDuration)
         seek(to: cuts.sourceTime(fromEdited: edited, duration: duration))
     }
 
     func seek(to time: Double) {
-        guard project != nil else { return }
+        guard project != nil, voice == .idle else { return }
         position = visible(min(max(0, time), duration))
         pendingSeek = position
         guard !isSeeking, !isRebuilding else { return }
@@ -177,6 +209,8 @@ final class EditorModel: ObservableObject {
     private func playerMoved(to edited: Double) {
         guard isPlaying, !isSeeking, !isRebuilding, project != nil else { return }
         position = cuts.sourceTime(fromEdited: edited, duration: duration)
+        // At the very end the player has no position any more, so the last known one stays.
+        if voice == .recording, let mark = playerMark() { lastPlayed = mark }
     }
 
     private func playerChanged(_ status: AVPlayer.TimeControlStatus) {
@@ -185,6 +219,7 @@ final class EditorModel: ObservableObject {
         if !isPlaying, atEnd, !isSeeking, !isRebuilding, project != nil {
             position = cuts.kept(duration: duration).last?.end ?? 0
         }
+        if !isPlaying, voice == .recording { Task { await stopVoice() } }
     }
 
     /// Removed pieces are not in the preview, so a position inside one moves to its edge.
@@ -196,8 +231,8 @@ final class EditorModel: ObservableObject {
     // MARK: - Editing
 
     /// False when the video already starts or ends at the playhead.
-    var canSetStart: Bool { editedPosition > Self.frame / 2 }
-    var canSetEnd: Bool { editedPosition < editedDuration - Self.frame / 2 }
+    var canSetStart: Bool { voice == .idle && editedPosition > Self.frame / 2 }
+    var canSetEnd: Bool { voice == .idle && editedPosition < editedDuration - Self.frame / 2 }
 
     /// The edited video starts at the playhead: everything before it is cut.
     func setStart() {
@@ -214,17 +249,18 @@ final class EditorModel: ObservableObject {
     func clearSelection() {
         selection = nil
         selectedCut = nil
+        selectedTrack = nil
     }
 
     func cutSelection() {
-        guard let selection else { return }
+        guard voice == .idle, let selection else { return }
         remove(selection, thenSeekTo: selection.start)
     }
 
     private func remove(_ span: TimeSpan, thenSeekTo time: Double) {
-        var new = cuts
-        new.add(span, duration: duration)
-        guard new.keptLength(duration: duration) >= 0.5 else {
+        var new = edits
+        new.cuts.add(span, duration: duration)
+        guard new.cuts.keptLength(duration: duration) >= 0.5 else {
             message = "At least half a second of the recording has to stay."
             return
         }
@@ -234,41 +270,304 @@ final class EditorModel: ObservableObject {
     }
 
     func restoreSelectedCut() {
-        guard let cut = selectedCut else { return }
-        var new = cuts
-        new.restore(cut)
+        guard voice == .idle, let cut = selectedCut else { return }
+        var new = edits
+        new.cuts.restore(cut)
         clearSelection()
         change(to: new)
         seek(to: cut.start)
     }
 
     func undo() {
-        guard let previous = history.popLast() else { return }
-        undone.append(cuts)
+        guard voice == .idle, let previous = history.popLast() else { return }
+        undone.append(edits)
         clearSelection()
         apply(previous)
     }
 
     func redo() {
-        guard let next = undone.popLast() else { return }
-        history.append(cuts)
+        guard voice == .idle, let next = undone.popLast() else { return }
+        history.append(edits)
         clearSelection()
         apply(next)
     }
 
-    private func change(to new: CutList) {
-        guard new != cuts else { return }
-        history.append(cuts)
+    private func change(to new: Edits) {
+        guard new != edits else { return }
+        history.append(edits)
         undone = []
         apply(new)
     }
 
-    private func apply(_ new: CutList) {
-        project?.cuts = new
+    private func apply(_ new: Edits) {
+        let needsRebuild = Self.withoutVolumes(new) != Self.withoutVolumes(edits)
+        project?.edits = new
         position = visible(position)
         message = nil
         save()
-        rebuild()
+        if needsRebuild { rebuild() } else { updateVolumes() }
+    }
+
+    /// Volume changes do not need a new composition, so playback goes on.
+    private static func withoutVolumes(_ edits: Edits) -> Edits {
+        var plain = edits
+        plain.videoVolume = 1
+        plain.isVideoMuted = false
+        for index in plain.tracks.indices {
+            plain.tracks[index].volume = 1
+            plain.tracks[index].isMuted = false
+        }
+        return plain
+    }
+
+    // MARK: - Added sound
+
+    func chooseSounds() {
+        guard canAddTrack else { return }
+        pause()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose audio files to add at the playhead"
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        Task { await addSounds(urls) }
+    }
+
+    func addSounds(_ urls: [URL]) async {
+        guard canAddTrack, let id = project?.id else { return }
+        var new = edits
+        var problem: String?
+        for url in urls {
+            guard new.tracks.count < Self.mostTracks else {
+                problem = "A video can have up to \(Self.mostTracks) added tracks."
+                break
+            }
+            do {
+                let track = AudioTrack(
+                    name: url.deletingPathExtension().lastPathComponent,
+                    source: .file(bookmark: try ProjectStore.bookmark(for: url)),
+                    start: position,
+                    length: 0
+                )
+                guard let asset = await openFile(of: track, in: id),
+                      try await !asset.loadTracks(withMediaType: .audio).isEmpty
+                else { throw RecorderError.noSound(url.lastPathComponent) }
+                var ready = track
+                ready.length = try await asset.load(.duration).seconds
+                new.tracks.append(ready)
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+        // The project could have been closed while the files were loading.
+        guard project?.id == id else { return }
+        change(to: new)
+        if let last = new.tracks.last, problem == nil { selectedTrack = last.id }
+        if let problem { message = problem }
+    }
+
+    /// Opens the file behind a track. A missing file keeps its track, only without sound.
+    @discardableResult
+    private func openFile(of track: AudioTrack, in project: UUID) async -> AVURLAsset? {
+        var url: URL?
+        switch track.source {
+        case .voice(let name):
+            url = try? ProjectStore.voiceFile(name, project: project)
+        case .file(let bookmark):
+            url = ProjectStore.resolve(bookmark)
+            if let url, url.startAccessingSecurityScopedResource() { openedURLs.append(url) }
+        }
+        guard let url, FileManager.default.isReadableFile(atPath: url.path) else {
+            missingTracks.insert(track.id)
+            return nil
+        }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        trackAssets[track.id] = asset
+        return asset
+    }
+
+    func deleteTrack(_ id: UUID) {
+        guard voice == .idle else { return }
+        var new = edits
+        new.tracks.removeAll { $0.id == id }
+        if selectedTrack == id { selectedTrack = nil }
+        change(to: new)
+    }
+
+    func toggleMute(_ id: UUID?) {
+        guard voice == .idle else { return }
+        var new = edits
+        if let index = new.tracks.firstIndex(where: { $0.id == id }) {
+            new.tracks[index].isMuted.toggle()
+        } else if id == nil {
+            new.isVideoMuted.toggle()
+        }
+        change(to: new)
+    }
+
+    /// Start of a track in seconds of the edited video.
+    func editedStart(of track: AudioTrack) -> Double {
+        cuts.editedTime(fromSource: track.start)
+    }
+
+    func moveTrack(_ id: UUID, toEdited time: Double) {
+        guard voice == .idle else { return }
+        var new = edits
+        guard let index = new.tracks.firstIndex(where: { $0.id == id }) else { return }
+        let edited = min(max(0, time), max(0, editedDuration - Self.frame))
+        new.tracks[index].start = cuts.sourceTime(fromEdited: edited, duration: duration)
+        change(to: new)
+    }
+
+    // Sliders and dragged tracks change many times per second. Only the whole move is saved and undone.
+
+    func dragVolume(_ id: UUID?, to volume: Double) {
+        guard beginDrag() else { return }
+        if let id {
+            guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+            project?.edits.tracks[index].volume = volume
+        } else {
+            project?.edits.videoVolume = volume
+        }
+        updateVolumes()
+    }
+
+    func dragTrack(_ id: UUID, toSource time: Double) {
+        guard beginDrag(), let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        project?.edits.tracks[index].start = visible(min(max(0, time), duration - Self.frame))
+    }
+
+    private func beginDrag() -> Bool {
+        guard project != nil, voice == .idle else { return false }
+        if editsBeforeDrag == nil { editsBeforeDrag = edits }
+        return true
+    }
+
+    func endDrag() {
+        guard let before = editsBeforeDrag else { return }
+        editsBeforeDrag = nil
+        let after = edits
+        project?.edits = before
+        change(to: after)
+    }
+
+    private func updateVolumes() {
+        player.currentItem?.audioMix = video?.mix(for: edits)
+    }
+
+    // MARK: - Voice
+
+    /// Plays the video from the playhead and records the microphone along with it.
+    func startVoice(microphone: String?) async {
+        guard canAddTrack, let id = project?.id else { return }
+        message = nil
+        pause()
+        if editedPosition >= editedDuration - 0.5 { seek(to: 0) }
+        voice = .starting
+        voiceLevel = 0
+        do {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw RecorderError.microphoneDenied }
+            voiceFileName = "\(UUID().uuidString).m4a"
+            let recorder = VoiceRecorder(
+                url: try ProjectStore.voiceFile(voiceFileName, project: id),
+                onLevel: { level in Task { @MainActor [weak self] in self?.voiceLevel = level } },
+                onEnded: { Task { @MainActor [weak self] in await self?.stopVoice() } }
+            )
+            try await recorder.start(microphone: microphone)
+            self.recorder = recorder
+            try await playForVoice()
+            voice = .recording
+        } catch {
+            pause()
+            if let recorder { _ = try? await recorder.stop() }
+            recorder = nil
+            voice = .idle
+            message = error.localizedDescription
+        }
+    }
+
+    private func playForVoice() async throws {
+        while isSeeking || isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
+        playedFrom = player.currentTime().seconds
+        firstPlayed = nil
+        lastPlayed = nil
+        player.play()
+        for _ in 0..<250 {
+            try await Task.sleep(for: .milliseconds(20))
+            if player.timeControlStatus == .playing, let mark = playerMark(), mark.position > playedFrom + 0.05 {
+                firstPlayed = mark
+                lastPlayed = mark
+                return
+            }
+        }
+        throw RecorderError.cannotPlay
+    }
+
+    /// Where the player is at this moment of the Mac's clock.
+    private func playerMark() -> VoiceTiming.Mark? {
+        guard let timebase = player.currentItem?.timebase, CMTimebaseGetRate(timebase) > 0 else { return nil }
+        let clock = CMClockGetHostTimeClock()
+        let now = CMClockGetTime(clock)
+        return VoiceTiming.Mark(
+            host: now.seconds,
+            position: CMSyncConvertTime(now, from: clock, to: timebase).seconds
+        )
+    }
+
+    func stopVoice() async {
+        guard voice == .recording, let recorder else { return }
+        voice = .finishing
+        if let mark = playerMark() { lastPlayed = mark }
+        pause()
+        do {
+            let result = try await recorder.stop()
+            await addVoice(result)
+        } catch {
+            message = error.localizedDescription
+        }
+        voice = .idle
+        self.recorder = nil
+        voiceLevel = 0
+    }
+
+    private func addVoice(_ result: VoiceRecorder.Result) async {
+        guard let id = project?.id, let firstPlayed, let lastPlayed, let timing = VoiceTiming(
+            playedFrom: playedFrom,
+            player: (firstPlayed, lastPlayed),
+            file: (result.first, result.last)
+        ) else {
+            message = RecorderError.noMicrophone.localizedDescription
+            return
+        }
+        let number = tracks.filter(\.isVoice).count + 1
+        let track = AudioTrack(
+            name: "Voice \(number)",
+            source: .voice(fileName: voiceFileName),
+            start: cuts.sourceTime(fromEdited: timing.start, duration: duration),
+            skip: timing.skip,
+            length: timing.length,
+            stretch: timing.stretch
+        )
+        await openFile(of: track, in: id)
+        var new = edits
+        new.tracks.append(track)
+        change(to: new)
+        voice = .idle
+        selectedTrack = track.id
+        seek(to: track.start)
+        if result.peak < 0.001 {
+            message = "The voice recording is silent. Check the microphone and its volume."
+        }
+    }
+
+    /// Saves a running voice recording before the app quits.
+    func finishBeforeQuit() async {
+        while voice != .idle {
+            if voice == .recording { await stopVoice() }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        endDrag()
     }
 
     private func save() {
@@ -286,11 +585,20 @@ final class EditorModel: ObservableObject {
         pause()
         isRebuilding = true
         let pieces = cuts.kept(duration: duration)
+        let sounds = tracks.compactMap { track in
+            trackAssets[track.id].map {
+                EditedVideo.Sound(track: track, asset: $0, start: editedStart(of: track))
+            }
+        }
         rebuildTask = Task {
             do {
-                let video = try await EditedVideo.build(from: asset, keeping: pieces)
+                let video = try await EditedVideo.build(from: asset, keeping: pieces, adding: sounds)
                 guard !Task.isCancelled else { return }
-                player.replaceCurrentItem(with: AVPlayerItem(asset: video))
+                self.video = video
+                let item = AVPlayerItem(asset: video.composition)
+                item.audioTimePitchAlgorithm = .varispeed
+                item.audioMix = video.mix(for: edits)
+                player.replaceCurrentItem(with: item)
                 isRebuilding = false
                 seek(to: position)
             } catch {

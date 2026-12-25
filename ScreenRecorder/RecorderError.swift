@@ -8,6 +8,10 @@ enum RecorderError: LocalizedError {
     case cannotWrite(String)
     case nothingRecorded
     case notAVideo
+    case noMicrophone
+    case cannotPlay
+    case microphoneDenied
+    case noSound(String)
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +29,14 @@ enum RecorderError: LocalizedError {
             return "No picture was captured, so nothing was saved."
         case .notAVideo:
             return "This file has no video in it, so it cannot be edited."
+        case .noMicrophone:
+            return "No sound is coming from the microphone. Check that it is connected or choose another one."
+        case .cannotPlay:
+            return "The video could not be played, so the voice was not recorded."
+        case .microphoneDenied:
+            return "Turn on ScreenRecorder in System Settings > Privacy & Security > Microphone, then try again."
+        case .noSound(let name):
+            return "\(name) has no sound that can be used."
         }
     }
 }

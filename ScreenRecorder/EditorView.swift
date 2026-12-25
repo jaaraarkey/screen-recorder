@@ -78,10 +78,12 @@ struct EditorView: View {
 
     private var tools: some View {
         HStack(spacing: 12) {
-            Button("Set Start") { editor.markStart() }
-                .help("Start the selection at the playhead (I)")
-            Button("Set End") { editor.markEnd() }
-                .help("End the selection at the playhead (O)")
+            Button("Set Start") { editor.setStart() }
+                .disabled(!editor.canSetStart)
+                .help("Start the video at the playhead and cut everything before it (I)")
+            Button("Set End") { editor.setEnd() }
+                .disabled(!editor.canSetEnd)
+                .help("End the video at the playhead and cut everything after it (O)")
             if let cut = editor.selectedCut {
                 Text("Removed: \(TimeText.long(cut.start)) – \(TimeText.long(cut.end))")
                     .monospacedDigit()
@@ -92,7 +94,7 @@ struct EditorView: View {
                 Button("Clear") { editor.clearSelection() }
                     .help("Clear the selection (Esc)")
             } else {
-                Text("Drag on the timeline to select a piece")
+                Text("Drag on the timeline to select a piece to cut")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -158,8 +160,8 @@ struct EditorView: View {
         case 49: if !event.isARepeat { editor.togglePlay() }
         case 123: editor.step(-step)
         case 124: editor.step(step)
-        case 34: editor.markStart()
-        case 31: editor.markEnd()
+        case 34: editor.setStart()
+        case 31: editor.setEnd()
         case 51, 117: editor.cutSelection()
         case 53: editor.clearSelection()
         default: return false

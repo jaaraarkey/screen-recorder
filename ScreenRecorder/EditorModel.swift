@@ -195,20 +195,20 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Editing
 
-    /// Without an end mark, the selection reaches to the end of the recording.
-    func markStart() {
-        guard project != nil, position < duration else { return }
-        let end = selection.map(\.end) ?? duration
-        selectedCut = nil
-        selection = TimeSpan(start: position, end: end > position ? end : duration)
+    /// False when the video already starts or ends at the playhead.
+    var canSetStart: Bool { editedPosition > Self.frame / 2 }
+    var canSetEnd: Bool { editedPosition < editedDuration - Self.frame / 2 }
+
+    /// The edited video starts at the playhead: everything before it is cut.
+    func setStart() {
+        guard canSetStart else { return }
+        remove(TimeSpan(start: 0, end: position), thenSeekTo: position)
     }
 
-    /// Without a start mark, the selection begins at the start of the recording.
-    func markEnd() {
-        guard project != nil, position > 0 else { return }
-        let start = selection.map(\.start) ?? 0
-        selectedCut = nil
-        selection = TimeSpan(start: start < position ? start : 0, end: position)
+    /// The edited video ends at the playhead: everything after it is cut.
+    func setEnd() {
+        guard canSetEnd else { return }
+        remove(TimeSpan(start: position, end: duration), thenSeekTo: position)
     }
 
     func clearSelection() {
@@ -218,15 +218,19 @@ final class EditorModel: ObservableObject {
 
     func cutSelection() {
         guard let selection else { return }
+        remove(selection, thenSeekTo: selection.start)
+    }
+
+    private func remove(_ span: TimeSpan, thenSeekTo time: Double) {
         var new = cuts
-        new.add(selection, duration: duration)
+        new.add(span, duration: duration)
         guard new.keptLength(duration: duration) >= 0.5 else {
             message = "At least half a second of the recording has to stay."
             return
         }
         clearSelection()
         change(to: new)
-        seek(to: selection.start)
+        seek(to: time)
     }
 
     func restoreSelectedCut() {

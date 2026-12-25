@@ -32,9 +32,9 @@ New features are added as a new kind of edit in the project, without reworking r
 Every stage ends with a working app. The next one starts only after the previous one is checked.
 
 - [x] **1. Foundation.** Xcode project, window, screen recording permission. Done when the app gets permission and clearly explains a refusal.
-- [ ] **2. Recording.** Choose a screen or window, choose a save folder (including on an external drive), start and stop. Done when a one-hour recording with audio is saved whole, in sync and without memory growth.
-  - Code is written. A short recording was checked on the Mac: audio and picture are in sync.
-  - Still open: the one-hour test.
+- [x] **2. Recording.** Choose a screen or window, choose a save folder (including on an external drive), start and stop. Done when a one-hour recording with audio is saved whole, in sync and without memory growth.
+  - Checked on 2026-12-25 with a recording of 1 h 28 min: every frame decodes, no gaps in either track, app memory peaked at 49 MB.
+  - Sync was confirmed by ear near 45 min, where the sound in the test ended. After that only the timestamps were checked, and they show no drift.
 - [ ] **3. Trimming.** Preview, timeline, cutting pieces out, undo. Done when edits survive an app restart.
 - [ ] **4. Audio.** Record voice while watching the video, add existing files, offset, volume. Done when audio stays in sync to the end of a one-hour video.
 - [ ] **5. Export.** MP4 with a progress bar and cancel. Done when YouTube accepts the video without errors.

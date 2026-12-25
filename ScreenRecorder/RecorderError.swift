@@ -11,6 +11,10 @@ enum RecorderError: LocalizedError {
     case noMicrophone
     case cannotPlay
     case microphoneDenied
+    case missingSound(String)
+    case noSpaceToExport(Int64)
+    case exportOverSource
+    case cannotExport(String)
     case noSound(String)
 
     var errorDescription: String? {
@@ -33,6 +37,14 @@ enum RecorderError: LocalizedError {
             return "No sound is coming from the microphone. Check that it is connected or choose another one."
         case .cannotPlay:
             return "The video could not be played, so the voice was not recorded."
+        case .missingSound(let name):
+            return "The audio file of the track \"\(name)\" was not found. Connect its drive and reopen the recording, or delete the track."
+        case .noSpaceToExport(let bytes):
+            return "The video may need up to \(bytes.formatted(.byteCount(style: .file))) of free space. Free up space or choose another folder."
+        case .exportOverSource:
+            return "This file is used in the project. Choose another name, so the original stays safe."
+        case .cannotExport(let reason):
+            return "Something went wrong during the export: \(reason)"
         case .microphoneDenied:
             return "Turn on ScreenRecorder in System Settings > Privacy & Security > Microphone, then try again."
         case .noSound(let name):

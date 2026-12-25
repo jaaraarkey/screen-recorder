@@ -30,7 +30,7 @@ struct ContentView: View {
                 message(
                     icon: "lock.rectangle",
                     title: "Access is not enabled yet",
-                    text: "Turn on ScreenRecorder in the screen recording settings, then relaunch the app."
+                    text: "Turn on ScreenRecorder in the screen recording settings, then relaunch the app. If it is already on, macOS remembers an older version: select it, remove it with the minus button, then click Open Settings again."
                 )
                 HStack {
                     Button("Open Settings") { permission.openSettings() }

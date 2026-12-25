@@ -41,7 +41,9 @@ Every stage ends with a working app. The next one starts only after the previous
 - [x] **4. Audio.** Record voice while watching the video, add existing files, offset, volume. Done when audio stays in sync to the end of a one-hour video.
   - Checked on 2026-12-25. In a simulated one-hour voice recording, with the microphone and the player running at slightly different speeds, the voice stayed within 2 ms of the picture.
   - Sync was also confirmed by hand with a real microphone.
-- [ ] **5. Export.** MP4 with a progress bar and cancel. Done when YouTube accepts the video without errors.
+- [x] **5. Export.** MP4 with a progress bar and cancel. Done when YouTube accepts the video without errors.
+  - Checked on 2026-12-25: H.264 and AAC in an MP4 with the index first. In an 8.5-minute test with 41 cuts, the sound stayed within 1 ms of the picture, and a one-hour export kept its length and sync.
+  - YouTube accepted an exported video uploaded by hand.
 - [ ] **6. Testing and build.** Failure tests, fixes, a build for everyday use.
 
 ## Reliability, security and cost

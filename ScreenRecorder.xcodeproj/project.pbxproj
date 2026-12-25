@@ -9,6 +9,7 @@
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F6000000000005 /* ScreenRecorder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ScreenRecorder.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000007 /* ScreenRecorder.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ScreenRecorder.entitlements; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000020 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -33,6 +34,7 @@
 		A1B2C3D4E5F6000000000002 = {
 			isa = PBXGroup;
 			children = (
+				A1B2C3D4E5F6000000000020 /* Signing.xcconfig */,
 				A1B2C3D4E5F6000000000004 /* ScreenRecorder */,
 				A1B2C3D4E5F6000000000007 /* ScreenRecorder.entitlements */,
 				A1B2C3D4E5F6000000000003 /* Products */,
@@ -149,9 +151,9 @@
 		};
 		A1B2C3D4E5F600000000000D /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F6000000000020 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = ScreenRecorder.entitlements;
-				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -170,9 +172,9 @@
 		};
 		A1B2C3D4E5F600000000000E /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F6000000000020 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = ScreenRecorder.entitlements;
-				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;

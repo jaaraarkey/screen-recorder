@@ -38,6 +38,8 @@ final class ScreenPermission: ObservableObject {
     }
 
     func openSettings() {
+        // Puts the app back on the list if its entry was removed. Otherwise there would be nothing to switch on.
+        _ = CGRequestScreenCaptureAccess()
         let address = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
         if let url = URL(string: address) {
             NSWorkspace.shared.open(url)

@@ -1,0 +1,162 @@
+import AVFoundation
+
+/// Writes the edited video to an MP4 with the formats YouTube recommends: H.264 and AAC, ready to stream.
+final class VideoExporter: @unchecked Sendable {
+    private let reader: AVAssetReader
+    private let writer: AVAssetWriter
+    private let duration: CMTime
+    private var steps: [(output: AVAssetReaderOutput, input: AVAssetWriterInput)] = []
+    private let onProgress: @Sendable (Double) -> Void
+
+    static let framesPerSecond = 30.0
+    static let audioBitRate = 256_000
+
+    /// Bits per second. Still pictures use much less than this.
+    static func videoBitRate(for size: CGSize) -> Int {
+        Int(min(max(size.width * size.height * framesPerSecond * 0.1, 5_000_000), 40_000_000))
+    }
+
+    /// The largest size the file can reasonably get, used to check for free space.
+    static func largestFile(size: CGSize, seconds: Double) -> Int64 {
+        Int64(Double(videoBitRate(for: size) + audioBitRate) * seconds / 8 * 1.1)
+    }
+
+    init(
+        composition: AVComposition,
+        mix: AVAudioMix,
+        to url: URL,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        guard let video = try await composition.loadTracks(withMediaType: .video).first else {
+            throw RecorderError.notAVideo
+        }
+        let (size, transform) = try await video.load(.naturalSize, .preferredTransform)
+        duration = composition.duration
+        self.onProgress = onProgress
+        reader = try AVAssetReader(asset: composition)
+        writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        // Puts the index at the beginning, so YouTube can start processing during the upload.
+        writer.shouldOptimizeForNetworkUse = true
+
+        let picture = AVAssetReaderTrackOutput(track: video, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        ])
+        let encoder = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            // H.264 needs even sizes.
+            AVVideoWidthKey: Int(size.width) / 2 * 2,
+            AVVideoHeightKey: Int(size.height) / 2 * 2,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+            ],
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: Self.videoBitRate(for: size),
+                AVVideoExpectedSourceFrameRateKey: Self.framesPerSecond,
+                AVVideoMaxKeyFrameIntervalDurationKey: 2,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+            ]
+        ])
+        encoder.transform = transform
+        try add(picture, to: encoder)
+
+        let sounds = try await composition.loadTracks(withMediaType: .audio)
+        if !sounds.isEmpty {
+            let mixed = AVAssetReaderAudioMixOutput(audioTracks: sounds, audioSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsNonInterleaved: false
+            ])
+            mixed.audioMix = mix
+            mixed.audioTimePitchAlgorithm = .varispeed
+            try add(mixed, to: AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: Self.audioBitRate
+            ]))
+        }
+    }
+
+    /// Cancelling the task stops the work. The unfinished file is removed by the caller.
+    func run() async throws {
+        guard writer.startWriting() else { throw problem(writer.error) }
+        guard reader.startReading() else {
+            writer.cancelWriting()
+            throw problem(reader.error)
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        await withTaskCancellationHandler {
+            await withTaskGroup(of: Void.self) { group in
+                for index in steps.indices {
+                    group.addTask { await self.copy(index) }
+                }
+            }
+        } onCancel: {
+            reader.cancelReading()
+        }
+
+        if Task.isCancelled {
+            writer.cancelWriting()
+            throw CancellationError()
+        }
+        guard reader.status == .completed, writer.status == .writing else {
+            let error = writer.status == .failed ? writer.error : reader.error
+            reader.cancelReading()
+            if writer.status == .writing { writer.cancelWriting() }
+            throw problem(error)
+        }
+        // The last picture stays until the sound ends.
+        writer.endSession(atSourceTime: duration)
+        await writer.finishWriting()
+        if Task.isCancelled { throw CancellationError() }
+        guard writer.status == .completed else { throw problem(writer.error) }
+    }
+
+    private func add(_ output: AVAssetReaderOutput, to input: AVAssetWriterInput) throws {
+        output.alwaysCopiesSampleData = false
+        input.expectsMediaDataInRealTime = false
+        guard reader.canAdd(output), writer.canAdd(input) else { throw problem(nil) }
+        reader.add(output)
+        writer.add(input)
+        steps.append((output, input))
+    }
+
+    private func copy(_ index: Int) async {
+        // Used only on the queue below.
+        nonisolated(unsafe) let (output, input) = steps[index]
+        let total = duration.seconds
+        let queue = DispatchQueue(label: "be.jaar.ScreenRecorder.export.\(index)", qos: .userInitiated)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var isFinished = false
+            var reported = 0.0
+            input.requestMediaDataWhenReady(on: queue) {
+                while input.isReadyForMoreMediaData, !isFinished {
+                    guard let sample = output.copyNextSampleBuffer(), input.append(sample) else {
+                        isFinished = true
+                        input.markAsFinished()
+                        // A failed writer stops accepting data, so the other track must not wait for it.
+                        if self.writer.status == .failed { self.reader.cancelReading() }
+                        done.resume()
+                        return
+                    }
+                    // Picture is the slow part, so it alone drives the progress bar.
+                    let progress = sample.presentationTimeStamp.seconds / total
+                    if index == 0, progress - reported >= 0.002 {
+                        reported = progress
+                        self.onProgress(min(progress, 1))
+                    }
+                }
+            }
+        }
+    }
+
+    private func problem(_ error: Error?) -> RecorderError {
+        .cannotExport(error?.localizedDescription ?? "unknown error")
+    }
+}

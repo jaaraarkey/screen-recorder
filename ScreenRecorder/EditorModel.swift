@@ -15,6 +15,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var message: String?
     @Published private(set) var voice: VoiceState = .idle
     @Published private(set) var voiceLevel: Float = 0
+    @Published private(set) var export: ExportState?
     @Published private(set) var missingTracks: Set<UUID> = []
     @Published private var undone: [Edits] = []
     @Published private var history: [Edits] = []
@@ -29,11 +30,18 @@ final class EditorModel: ObservableObject {
         case finishing
     }
 
+    enum ExportState: Equatable {
+        case running(Double)
+        case done(URL, size: Int64)
+        case failed(String)
+    }
+
     let player = AVPlayer()
 
     private var asset: AVURLAsset?
     private var video: EditedVideo?
     private var trackAssets: [UUID: AVURLAsset] = [:]
+    private var exportTask: Task<Void, Never>?
     private var editsBeforeDrag: Edits?
     private var recorder: VoiceRecorder?
     private var voiceFileName = ""
@@ -279,14 +287,14 @@ final class EditorModel: ObservableObject {
     }
 
     func undo() {
-        guard voice == .idle, let previous = history.popLast() else { return }
+        guard voice == .idle, export == nil, let previous = history.popLast() else { return }
         undone.append(edits)
         clearSelection()
         apply(previous)
     }
 
     func redo() {
-        guard voice == .idle, let next = undone.popLast() else { return }
+        guard voice == .idle, export == nil, let next = undone.popLast() else { return }
         history.append(edits)
         clearSelection()
         apply(next)
@@ -456,6 +464,122 @@ final class EditorModel: ObservableObject {
         player.currentItem?.audioMix = video?.mix(for: edits)
     }
 
+    // MARK: - Export
+
+    var isExporting: Bool {
+        if case .running = export { return true }
+        return false
+    }
+
+    func chooseExport() {
+        guard let project, voice == .idle, export == nil else { return }
+        pause()
+        endDrag()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
+        let name = (project.videoName as NSString).deletingPathExtension
+        panel.nameFieldStringValue = "\(name) edited.mp4"
+        panel.message = "Save the edited video as MP4"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        startExport(to: url)
+    }
+
+    func startExport(to url: URL) {
+        guard project != nil, voice == .idle, export == nil else { return }
+        pause()
+        export = .running(0)
+        exportTask = Task {
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled],
+                reason: "Exporting the video"
+            )
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            do {
+                let size = try await writeVideo(to: url)
+                export = .done(url, size: size)
+            } catch {
+                // Errors caused by cancelling are not worth showing.
+                export = Task.isCancelled ? nil : .failed(error.localizedDescription)
+            }
+            exportTask = nil
+        }
+    }
+
+    /// Writes next to the destination first, so a cancelled export never leaves a broken file
+    /// and never damages an older one with the same name.
+    private func writeVideo(to url: URL) async throws -> Int64 {
+        guard let asset else { throw RecorderError.notAVideo }
+        let used = [asset.url] + trackAssets.values.map(\.url)
+        if used.contains(where: { Self.isSameFile($0, url) }) { throw RecorderError.exportOverSource }
+        if let missing = tracks.first(where: { missingTracks.contains($0.id) }) {
+            throw RecorderError.missingSound(missing.name)
+        }
+        let video = try await EditedVideo.build(
+            from: asset,
+            keeping: cuts.kept(duration: duration),
+            adding: sounds
+        )
+        let size = try await video.composition.loadTracks(withMediaType: .video).first?.load(.naturalSize) ?? .zero
+        let needed = VideoExporter.largestFile(size: size, seconds: editedDuration)
+        if let free = RecordingFolder.freeBytes(at: url.deletingLastPathComponent()), free < needed {
+            throw RecorderError.noSpaceToExport(needed)
+        }
+        let files = FileManager.default
+        // Some drives do not offer a place for drafts. The app's own temporary folder works for all of them.
+        let folder = (try? files.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: url,
+            create: true
+        )) ?? files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let draft = folder.appendingPathComponent("export.mp4")
+        let exporter = try await VideoExporter(
+            composition: video.composition,
+            mix: video.mix(for: edits),
+            to: draft
+        ) { progress in
+            Task { @MainActor [weak self] in
+                if self?.isExporting == true { self?.export = .running(progress) }
+            }
+        }
+        try await exporter.run()
+        try Task.checkCancellation()
+        if files.fileExists(atPath: url.path) {
+            _ = try files.replaceItemAt(url, withItemAt: draft)
+        } else {
+            try files.moveItem(at: draft, to: url)
+        }
+        let written = try files.attributesOfItem(atPath: url.path)[.size] as? NSNumber
+        return written?.int64Value ?? 0
+    }
+
+    private static func isSameFile(_ first: URL, _ second: URL) -> Bool {
+        func id(_ url: URL) -> NSObjectProtocol? {
+            var url = url
+            url.removeAllCachedResourceValues()
+            return try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        }
+        if let first = id(first), let second = id(second) { return first.isEqual(second) }
+        return first.standardizedFileURL == second.standardizedFileURL
+    }
+
+    func cancelExport() {
+        exportTask?.cancel()
+    }
+
+    func closeExport() {
+        guard !isExporting else { return }
+        export = nil
+    }
+
+    func showExportedFile() {
+        guard case .done(let url, _) = export else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        closeExport()
+    }
+
     // MARK: - Voice
 
     /// Plays the video from the playhead and records the microphone along with it.
@@ -567,6 +691,8 @@ final class EditorModel: ObservableObject {
             if voice == .recording { await stopVoice() }
             try? await Task.sleep(for: .milliseconds(100))
         }
+        cancelExport()
+        await exportTask?.value
         endDrag()
     }
 
@@ -579,17 +705,22 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// Added tracks with their files. Missing files are left out.
+    private var sounds: [EditedVideo.Sound] {
+        tracks.compactMap { track in
+            trackAssets[track.id].map {
+                EditedVideo.Sound(track: track, asset: $0, start: editedStart(of: track))
+            }
+        }
+    }
+
     private func rebuild() {
         guard let asset else { return }
         rebuildTask?.cancel()
         pause()
         isRebuilding = true
         let pieces = cuts.kept(duration: duration)
-        let sounds = tracks.compactMap { track in
-            trackAssets[track.id].map {
-                EditedVideo.Sound(track: track, asset: $0, start: editedStart(of: track))
-            }
-        }
+        let sounds = sounds
         rebuildTask = Task {
             do {
                 let video = try await EditedVideo.build(from: asset, keeping: pieces, adding: sounds)

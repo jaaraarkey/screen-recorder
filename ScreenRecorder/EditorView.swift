@@ -47,6 +47,9 @@ struct EditorView: View {
         }
         .onChange(of: editor.position) { _, position in follow(position) }
         .onDisappear { stopKeys() }
+        .sheet(isPresented: Binding(get: { editor.export != nil }, set: { if !$0 { editor.closeExport() } })) {
+            ExportView().environmentObject(editor)
+        }
     }
 
     // MARK: - Parts
@@ -67,6 +70,10 @@ struct EditorView: View {
             Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }
                 .disabled(!editor.canRedo || editor.voice != .idle)
                 .help("Redo (Shift+Cmd+Z)")
+            Button("Export…", systemImage: "square.and.arrow.up") { editor.chooseExport() }
+                .buttonStyle(.borderedProminent)
+                .disabled(editor.voice != .idle)
+                .help("Save the edited video as an MP4 for YouTube")
         }
     }
 
@@ -220,7 +227,7 @@ struct EditorView: View {
     private func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control])
         // Typing a time must not cut or play anything.
-        guard NSApp.modalWindow == nil, !(event.window?.firstResponder is NSText) else { return false }
+        guard NSApp.modalWindow == nil, editor.export == nil, !(event.window?.firstResponder is NSText) else { return false }
         // The Z key moves between layouts, so it is matched by letter. "я" is the same key in Cyrillic.
         if flags == .command, ["z", "я"].contains(event.charactersIgnoringModifiers?.lowercased()) {
             if event.modifierFlags.contains(.shift) { editor.redo() } else { editor.undo() }

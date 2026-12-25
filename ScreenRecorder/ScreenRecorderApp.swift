@@ -32,7 +32,7 @@ struct ScreenRecorderApp: App {
     }
 }
 
-/// Makes sure a running recording is saved before the app quits.
+/// Makes sure a running recording is saved, and an export is not lost by accident, before the app quits.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var recorder: RecorderModel?
@@ -41,12 +41,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let isRecording = recorder.map { $0.phase != .idle } ?? false
         let isRecordingVoice = editor.map { $0.voice != .idle } ?? false
-        guard isRecording || isRecordingVoice else { return .terminateNow }
+        let isExporting = editor?.isExporting ?? false
+        if isExporting, !confirmStoppingExport() { return .terminateCancel }
+        guard isRecording || isRecordingVoice || isExporting else { return .terminateNow }
         Task { @MainActor in
             await recorder?.finishBeforeQuit()
             await editor?.finishBeforeQuit()
             NSApplication.shared.terminate(nil)
         }
         return .terminateCancel
+    }
+
+    private func confirmStoppingExport() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "The video is still being exported"
+        alert.informativeText = "If you quit now, the export stops and you will have to start it again."
+        alert.addButton(withTitle: "Keep Exporting")
+        alert.addButton(withTitle: "Quit")
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }

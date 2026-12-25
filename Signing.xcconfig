@@ -1,0 +1,6 @@
+// Without a local file the app is signed ad hoc, and macOS may forget its permissions after a rebuild.
+// To sign with your own team, create Signing.local.xcconfig next to this file (Git ignores it):
+//   CODE_SIGN_IDENTITY = Apple Development
+//   DEVELOPMENT_TEAM = <your team ID>
+CODE_SIGN_IDENTITY = -
+#include? "Signing.local.xcconfig"

@@ -17,6 +17,20 @@ struct CaptureSource: Identifiable {
         return false
     }
 
+    var windowID: CGWindowID? {
+        if case .window(let window) = kind { return window.windowID }
+        return nil
+    }
+
+    /// Hidden and minimized windows still exist. Some apps also keep a closed window in memory,
+    /// and macOS does not tell it apart from a minimized one, so it counts as existing too.
+    static func windowExists(_ id: CGWindowID) -> Bool {
+        var ids = [UnsafeRawPointer(bitPattern: UInt(id))]
+        let list = CFArrayCreate(nil, &ids, 1, nil)
+        let found = list.flatMap { CGWindowListCreateDescriptionFromArray($0) } as? [Any]
+        return found.map { !$0.isEmpty } ?? true
+    }
+
     /// This app's own window is left out of full-screen recordings.
     func makeFilter() -> SCContentFilter {
         switch kind {

@@ -44,7 +44,12 @@ Every stage ends with a working app. The next one starts only after the previous
 - [x] **5. Export.** MP4 with a progress bar and cancel. Done when YouTube accepts the video without errors.
   - Checked on 2026-12-25: H.264 and AAC in an MP4 with the index first. In an 8.5-minute test with 41 cuts, the sound stayed within 1 ms of the picture, and a one-hour export kept its length and sync.
   - YouTube accepted an exported video uploaded by hand.
-- [ ] **6. Testing and build.** Failure tests, fixes, a build for everyday use.
+- [x] **6. Testing and build.** Failure tests, fixes, a build for everyday use.
+  - Tested on 2026-12-25 with the real code on temporary disk images and a simulated screen: a killed app, a full disk, a removed drive, a closed window, quitting while busy, and damaged or missing files.
+  - A killed app or a removed drive cost about the last 5 seconds of a recording.
+  - Fixed: a crash when the drive was removed or the export stopped at a bad moment, recording a frozen picture after the window was gone, and unclear messages.
+  - Known limit: some apps keep a closed window in memory. Recording it goes on until it is stopped by hand.
+  - Recording, editing and exporting were confirmed by hand in the everyday build.
 
 ## Reliability, security and cost
 
@@ -60,6 +65,7 @@ New ideas go here and wait until the plan is finished.
 
 - [ ] Zoom to the cursor
 - [ ] Webcam bubble in the corner
+- [ ] Video layers: more videos or pictures over the recording, each with its own position, size and time
 - [ ] Upload to YouTube from the app
 - [ ] Interface language choice: Ukrainian or English
 - [ ] Full mixer: equalizer and effects for each track

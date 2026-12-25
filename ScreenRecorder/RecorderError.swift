@@ -14,6 +14,7 @@ enum RecorderError: LocalizedError {
     case missingSound(String)
     case noSpaceToExport(Int64)
     case exportOverSource
+    case damagedVideo
     case cannotExport(String)
     case noSound(String)
 
@@ -41,6 +42,8 @@ enum RecorderError: LocalizedError {
             return "The audio file of the track \"\(name)\" was not found. Connect its drive and reopen the recording, or delete the track."
         case .noSpaceToExport(let bytes):
             return "The video may need up to \(bytes.formatted(.byteCount(style: .file))) of free space. Free up space or choose another folder."
+        case .damagedVideo:
+            return "This video could not be opened. The file may be damaged or incomplete."
         case .exportOverSource:
             return "This file is used in the project. Choose another name, so the original stays safe."
         case .cannotExport(let reason):

@@ -107,7 +107,9 @@ final class EditorModel: ObservableObject {
                 openedURLs.append(item)
             }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-            let (length, tracks) = try await asset.load(.duration, .tracks)
+            guard let (length, tracks) = try? await asset.load(.duration, .tracks) else {
+                throw RecorderError.damagedVideo
+            }
             guard tracks.contains(where: { $0.mediaType == .video }), length.seconds > 0 else {
                 throw RecorderError.notAVideo
             }
@@ -499,7 +501,11 @@ final class EditorModel: ObservableObject {
                 export = .done(url, size: size)
             } catch {
                 // Errors caused by cancelling are not worth showing.
-                export = Task.isCancelled ? nil : .failed(error.localizedDescription)
+                let isDriveGone = RecordingFolder.freeBytes(at: url.deletingLastPathComponent()) == nil
+                let text = isDriveGone
+                    ? "The drive or folder is no longer available. Reconnect it or choose another place."
+                    : error.localizedDescription
+                export = Task.isCancelled ? nil : .failed(text)
             }
             exportTask = nil
         }

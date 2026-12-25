@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import Foundation
 
@@ -24,7 +25,7 @@ final class RecorderModel: ObservableObject {
     private var engine: CaptureEngine?
     private var currentFile: URL?
     private var accessedFolder: URL?
-    private var diskWatch: Task<Void, Never>?
+    private var safetyWatch: Task<Void, Never>?
     private var activity: NSObjectProtocol?
     private var endedWhileStarting = false
 
@@ -98,7 +99,7 @@ final class RecorderModel: ObservableObject {
                 reason: "Recording the screen"
             )
             phase = .recording
-            watchDisk(folder)
+            watch(folder, windowID: source.windowID)
             if endedWhileStarting { await stop() }
         } catch {
             closeFolder()
@@ -110,13 +111,13 @@ final class RecorderModel: ObservableObject {
     func stop() async {
         guard phase == .recording, let engine else { return }
         phase = .finishing
-        diskWatch?.cancel()
-        diskWatch = nil
+        safetyWatch?.cancel()
+        safetyWatch = nil
         do {
             try await engine.stop()
             lastFile = currentFile
         } catch {
-            message = error.localizedDescription
+            message = await explain(error)
         }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
@@ -149,14 +150,39 @@ final class RecorderModel: ObservableObject {
         }
     }
 
-    private func watchDisk(_ folder: URL) {
-        diskWatch = Task { [weak self] in
+    /// The file is written in parts, so most of it survives even when writing fails.
+    private func explain(_ error: Error) async -> String {
+        guard let currentFile, let folder = accessedFolder ?? folder else { return error.localizedDescription }
+        guard FileManager.default.fileExists(atPath: folder.path) else {
+            return "Recording stopped because the drive was disconnected. Reconnect it: everything except the last few seconds should be there."
+        }
+        let length = try? await AVURLAsset(url: currentFile).load(.duration)
+        guard let length, length.seconds > 0 else { return error.localizedDescription }
+        lastFile = currentFile
+        return "\(error.localizedDescription). Everything except the last few seconds was saved."
+    }
+
+    /// Stops while the file can still be closed properly, and when there is nothing left to record.
+    private func watch(_ folder: URL, windowID: CGWindowID?) {
+        safetyWatch = Task { [weak self] in
+            var seconds = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self else { return }
-                self.freeBytes = RecordingFolder.freeBytes(at: folder)
-                if let free = self.freeBytes, free < Self.minimumToContinue {
-                    self.message = "Recording stopped because the drive is almost full."
+                seconds += 1
+                var reason: String?
+                if seconds % 5 == 0 {
+                    self.freeBytes = RecordingFolder.freeBytes(at: folder)
+                    if let free = self.freeBytes, free < Self.minimumToContinue {
+                        reason = "the drive is almost full"
+                    }
+                }
+                // macOS does not report a closed window, the picture would just freeze.
+                if let windowID, !CaptureSource.windowExists(windowID) {
+                    reason = "the window was closed"
+                }
+                if let reason {
+                    self.message = "Recording stopped because \(reason)."
                     // A separate task, because stop() cancels this one.
                     Task { await self.stop() }
                     return

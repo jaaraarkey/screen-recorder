@@ -5,7 +5,7 @@ final class VideoExporter: @unchecked Sendable {
     private let reader: AVAssetReader
     private let writer: AVAssetWriter
     private let duration: CMTime
-    private var steps: [(output: AVAssetReaderOutput, input: AVAssetWriterInput)] = []
+    private var steps: [Step] = []
     private let onProgress: @Sendable (Double) -> Void
 
     static let framesPerSecond = 30.0
@@ -98,10 +98,11 @@ final class VideoExporter: @unchecked Sendable {
                 }
             }
         } onCancel: {
-            reader.cancelReading()
+            stopSteps()
         }
 
         if Task.isCancelled {
+            reader.cancelReading()
             writer.cancelWriting()
             throw CancellationError()
         }
@@ -124,39 +125,74 @@ final class VideoExporter: @unchecked Sendable {
         guard reader.canAdd(output), writer.canAdd(input) else { throw problem(nil) }
         reader.add(output)
         writer.add(input)
-        steps.append((output, input))
+        steps.append(Step(output: output, input: input))
     }
 
     private func copy(_ index: Int) async {
-        // Used only on the queue below.
-        nonisolated(unsafe) let (output, input) = steps[index]
         let total = duration.seconds
-        let queue = DispatchQueue(label: "be.jaar.ScreenRecorder.export.\(index)", qos: .userInitiated)
+        var reported = 0.0
+        await steps[index].run { sample in
+            // Picture is the slow part, so it alone drives the progress bar.
+            let progress = sample.presentationTimeStamp.seconds / total
+            if index == 0, progress - reported >= 0.002 {
+                reported = progress
+                self.onProgress(min(progress, 1))
+            }
+        }
+        // A failed writer stops asking for data, so the other track must not wait for it.
+        if writer.status == .failed { stopSteps() }
+    }
+
+    private func stopSteps() {
+        steps.forEach { $0.stop() }
+    }
+
+    private func problem(_ error: Error?) -> RecorderError {
+        .cannotExport(error?.localizedDescription ?? "unknown error")
+    }
+}
+
+/// Copies one track. Everything happens on the step's own queue, because AVFoundation
+/// crashes when reading is cancelled in the middle of a read.
+private final class Step: @unchecked Sendable {
+    private let output: AVAssetReaderOutput
+    private let input: AVAssetWriterInput
+    private let queue = DispatchQueue(label: "be.jaar.ScreenRecorder.export", qos: .userInitiated)
+    private var isFinished = false
+    private var onFinish: (() -> Void)?
+
+    init(output: AVAssetReaderOutput, input: AVAssetWriterInput) {
+        self.output = output
+        self.input = input
+    }
+
+    func run(onSample: @escaping (CMSampleBuffer) -> Void) async {
+        nonisolated(unsafe) let onSample = onSample
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            var isFinished = false
-            var reported = 0.0
-            input.requestMediaDataWhenReady(on: queue) {
-                while input.isReadyForMoreMediaData, !isFinished {
-                    guard let sample = output.copyNextSampleBuffer(), input.append(sample) else {
-                        isFinished = true
-                        input.markAsFinished()
-                        // A failed writer stops accepting data, so the other track must not wait for it.
-                        if self.writer.status == .failed { self.reader.cancelReading() }
-                        done.resume()
-                        return
-                    }
-                    // Picture is the slow part, so it alone drives the progress bar.
-                    let progress = sample.presentationTimeStamp.seconds / total
-                    if index == 0, progress - reported >= 0.002 {
-                        reported = progress
-                        self.onProgress(min(progress, 1))
+            queue.async {
+                guard !self.isFinished else { return done.resume() }
+                self.onFinish = { done.resume() }
+                self.input.requestMediaDataWhenReady(on: self.queue) {
+                    while !self.isFinished, self.input.isReadyForMoreMediaData {
+                        guard let sample = self.output.copyNextSampleBuffer(), self.input.append(sample) else {
+                            return self.finish()
+                        }
+                        onSample(sample)
                     }
                 }
             }
         }
     }
 
-    private func problem(_ error: Error?) -> RecorderError {
-        .cannotExport(error?.localizedDescription ?? "unknown error")
+    func stop() {
+        queue.async { self.finish() }
+    }
+
+    private func finish() {
+        guard !isFinished else { return }
+        isFinished = true
+        input.markAsFinished()
+        onFinish?()
+        onFinish = nil
     }
 }

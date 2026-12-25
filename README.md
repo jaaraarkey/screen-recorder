@@ -2,15 +2,15 @@
 
 A native Mac app, written in Swift, for recording the screen and making simple edits. The goal is to record, cut out what is not needed, add audio tracks, and save a file ready for YouTube.
 
-**Status:** in development. Recording, trimming, added audio and MP4 export work. A build for everyday use is not ready yet.
+**Status:** version 1.0. Recording, trimming, added audio and MP4 export work.
 
 ## What works now
 
 - Record a whole screen or a single window, together with computer audio
 - Save to any folder you choose, including on an external drive
 - Video is saved as a `.mov` file (HEVC video, AAC audio, up to 30 frames per second)
-- The recording is written to disk in parts, so a crash should lose only the last few seconds
-- Recording stops cleanly if the drive is almost full
+- The recording is written to disk in parts, so a crash or a removed drive should cost only the last few seconds
+- Recording stops cleanly if the drive is almost full, or if the recorded window's app quits
 - Trim the start and end, cut pieces out of the middle, restore them, undo and redo
 - Record your voice while watching the video, with a choice of microphone
 - Add music or other audio files, up to 8 added tracks in total
@@ -33,6 +33,16 @@ You need macOS 26 or later and Xcode 26. There is no ready-made download yet.
 3. Click **Allow Screen Recording**, turn on ScreenRecorder in System Settings, then relaunch the app.
 4. Choose what to record and where to save it, then click **Start Recording**.
 
+### Build for everyday use
+
+Cmd+R makes a separate test app, **ScreenRecorder Debug**, with its own permissions and settings. For everyday use, build the release version and move it to Applications:
+
+```bash
+xcodebuild -scheme ScreenRecorder -configuration Release -derivedDataPath build
+```
+
+The app is then in `build/Build/Products/Release`. It keeps its permission until you replace it with a new build.
+
 If macOS keeps asking for permission after a rebuild, quit the app and remove it from **Privacy & Security > Screen & System Audio Recording**. Then add the new build to that list, turn it on and relaunch.
 
 ## Development plan
@@ -44,7 +54,7 @@ Every stage ends with a working app. The next one starts only after the previous
 - [x] **3. Trimming.** Preview, timeline, cutting pieces out, undo.
 - [x] **4. Audio.** Record voice while watching the video, add existing files, set offset and volume.
 - [x] **5. Export.** MP4 with a progress bar and cancel.
-- [ ] **6. Testing and build.** Failure tests, fixes and a build for everyday use.
+- [x] **6. Testing and build.** Failure tests, fixes and a build for everyday use.
 
 Effects, transitions and uploading to YouTube from the app are not part of the first version.
 

@@ -1,0 +1,58 @@
+# ScreenRecorder development plan
+
+A native Mac app in Swift: record the screen, cut out what is not needed, add audio tracks, and save a file ready for YouTube.
+
+Target: developed and tested on macOS 26.5.2. Minimum supported version is macOS 26.
+
+## First version
+
+- Record a whole screen or a single window, together with computer audio
+- Trim the start and end, and cut pieces out of the middle
+- Several audio tracks over the video, each with an offset and volume: voice recorded from the microphone inside the app, or existing music files
+- Export to an MP4 that can be uploaded to YouTube by hand
+
+Effects, transitions and uploading to YouTube from the app are not part of the first version.
+
+## Architecture
+
+Modules are independent: recording knows nothing about editing, and editing never changes the original file.
+
+| Module | What it does | Technology |
+| --- | --- | --- |
+| Interface | Recording window, preview, timeline | SwiftUI |
+| Recording | Captures the screen and computer audio, writes straight to disk | ScreenCaptureKit, AVAssetWriter |
+| Project | Stores the list of edits and tracks separately from the video | JSON file |
+| Editing | Builds video and audio from the list of edits | AVFoundation |
+| Export | Saves the finished MP4 | AVFoundation |
+
+New features are added as a new kind of edit in the project, without reworking recording.
+
+## Stages
+
+Every stage ends with a working app. The next one starts only after the previous one is checked.
+
+- [x] **1. Foundation.** Xcode project, window, screen recording permission. Done when the app gets permission and clearly explains a refusal.
+- [ ] **2. Recording.** Choose a screen or window, choose a save folder (including on an external drive), start and stop. Done when a one-hour recording with audio is saved whole, in sync and without memory growth.
+  - Code is written. A short recording was checked on the Mac: audio and picture are in sync.
+  - Still open: the one-hour test.
+- [ ] **3. Trimming.** Preview, timeline, cutting pieces out, undo. Done when edits survive an app restart.
+- [ ] **4. Audio.** Record voice while watching the video, add existing files, offset, volume. Done when audio stays in sync to the end of a one-hour video.
+- [ ] **5. Export.** MP4 with a progress bar and cancel. Done when YouTube accepts the video without errors.
+- [ ] **6. Testing and build.** Failure tests, fixes, a build for everyday use.
+
+## Reliability, security and cost
+
+- **Crashes.** The recording is written to disk in parts, so a crash loses only the last few seconds.
+- **Disk space.** Checked before the start; recording stops cleanly if space runs out.
+- **Privacy.** Video stays on the Mac: no server, accounts or data collection.
+- **Permissions.** Only screen recording with computer audio and files the user picks. Microphone access is requested at the first voice recording.
+- **Cost.** No paid libraries. Tests run on the Mac; GitHub Actions only before a release.
+
+## Ideas for later
+
+New ideas go here and wait until the plan is finished.
+
+- [ ] Zoom to the cursor
+- [ ] Webcam bubble in the corner
+- [ ] Upload to YouTube from the app
+- [ ] Interface language choice: Russian or English

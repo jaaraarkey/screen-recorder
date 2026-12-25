@@ -2,9 +2,19 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var permission: ScreenPermission
+    @EnvironmentObject private var recorder: RecorderModel
+    @EnvironmentObject private var editor: EditorModel
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        if editor.project != nil {
+            EditorView()
+        } else {
+            recording
+        }
+    }
+
+    private var recording: some View {
         VStack(spacing: 16) {
             switch permission.status {
             case .notAsked:
@@ -34,6 +44,15 @@ struct ContentView: View {
 
             if let errorText = permission.errorText {
                 Text(errorText).foregroundStyle(.red)
+            }
+
+            // Editing needs no screen permission, so it is offered in every state.
+            if recorder.phase == .idle {
+                Button("Edit a Recording…") { editor.chooseRecording() }
+                    .disabled(editor.isLoading)
+                if let text = editor.message {
+                    Text(text).foregroundStyle(.red)
+                }
             }
         }
         .padding(24)

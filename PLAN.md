@@ -35,7 +35,9 @@ Every stage ends with a working app. The next one starts only after the previous
 - [x] **2. Recording.** Choose a screen or window, choose a save folder (including on an external drive), start and stop. Done when a one-hour recording with audio is saved whole, in sync and without memory growth.
   - Checked on 2026-12-25 with a recording of 1 h 28 min: every frame decodes, no gaps in either track, app memory peaked at 49 MB.
   - Sync was confirmed by ear near 45 min, where the sound in the test ended. After that only the timestamps were checked, and they show no drift.
-- [ ] **3. Trimming.** Preview, timeline, cutting pieces out, undo. Done when edits survive an app restart.
+- [x] **3. Trimming.** Preview, timeline, cutting pieces out, undo. Done when edits survive an app restart.
+  - Checked on 2026-12-25: cutting, restoring, undo, playback across cuts and reopening after a restart passed automated checks on a test video.
+  - Cutting and sound sync were also confirmed by hand on a real recording.
 - [ ] **4. Audio.** Record voice while watching the video, add existing files, offset, volume. Done when audio stays in sync to the end of a one-hour video.
 - [ ] **5. Export.** MP4 with a progress bar and cancel. Done when YouTube accepts the video without errors.
 - [ ] **6. Testing and build.** Failure tests, fixes, a build for everyday use.
@@ -55,4 +57,4 @@ New ideas go here and wait until the plan is finished.
 - [ ] Zoom to the cursor
 - [ ] Webcam bubble in the corner
 - [ ] Upload to YouTube from the app
-- [ ] Interface language choice: Russian or English
+- [ ] Interface language choice: Ukrainian or English

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RecorderView: View {
     @EnvironmentObject private var recorder: RecorderModel
+    @EnvironmentObject private var editor: EditorModel
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -99,6 +100,7 @@ struct RecorderView: View {
             HStack {
                 Text("Saved: \(file.lastPathComponent)")
                 Button("Show in Finder") { recorder.showLastFile() }
+                Button("Edit") { Task { await editor.open(file, in: recorder.folder) } }
             }
         }
     }

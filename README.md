@@ -2,7 +2,7 @@
 
 A native Mac app, written in Swift, for recording the screen and making simple edits. The goal is to record, cut out what is not needed, add audio tracks, and save a file ready for YouTube.
 
-**Status:** in development. Recording works. Editing and MP4 export are not built yet.
+**Status:** in development. Recording and trimming work. Extra audio tracks and MP4 export are not built yet.
 
 ## What works now
 
@@ -11,6 +11,8 @@ A native Mac app, written in Swift, for recording the screen and making simple e
 - Video is saved as a `.mov` file (HEVC video, AAC audio, up to 30 frames per second)
 - The recording is written to disk in parts, so a crash should lose only the last few seconds
 - Recording stops cleanly if the drive is almost full
+- Trim the start and end, cut pieces out of the middle, restore them, undo and redo
+- Edits are saved separately and come back when you reopen the recording. The original file is never changed
 
 In a test recording of 1 h 28 min, every frame was readable, neither track had gaps, and the app's memory use peaked at 49 MB.
 
@@ -35,7 +37,7 @@ Every stage ends with a working app. The next one starts only after the previous
 
 - [x] **1. Foundation.** Xcode project, window and screen recording permission.
 - [x] **2. Recording.** Choose a screen or window, choose a save folder, start and stop.
-- [ ] **3. Trimming.** Preview, timeline, cutting pieces out, undo.
+- [x] **3. Trimming.** Preview, timeline, cutting pieces out, undo.
 - [ ] **4. Audio.** Record voice while watching the video, add existing files, set offset and volume.
 - [ ] **5. Export.** MP4 with a progress bar and cancel.
 - [ ] **6. Testing and build.** Failure tests, fixes and a build for everyday use.

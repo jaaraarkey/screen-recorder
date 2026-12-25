@@ -7,6 +7,7 @@ enum RecorderError: LocalizedError {
     case lowDiskSpace
     case cannotWrite(String)
     case nothingRecorded
+    case notAVideo
 
     var errorDescription: String? {
         switch self {
@@ -22,6 +23,8 @@ enum RecorderError: LocalizedError {
             return "The video could not be written: \(reason)"
         case .nothingRecorded:
             return "No picture was captured, so nothing was saved."
+        case .notAVideo:
+            return "This file has no video in it, so it cannot be edited."
         }
     }
 }

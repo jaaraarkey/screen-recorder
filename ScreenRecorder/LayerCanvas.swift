@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-/// Lies over the preview: click a picture to select it, drag it to move, drag a corner to resize.
+/// Lies over the preview: click a layer to select it, drag it to move, drag a corner to resize.
 struct LayerCanvas: NSViewRepresentable {
     @ObservedObject var editor: EditorModel
 
@@ -10,12 +10,12 @@ struct LayerCanvas: NSViewRepresentable {
 
     func updateNSView(_ view: CanvasView, context: Context) {
         view.needsDisplay = true
-        view.setAccessibilityLabel("Pictures on the video")
+        view.setAccessibilityLabel("Layers on the video")
     }
 
     final class CanvasView: NSView {
         private enum Drag {
-            /// Distance from the mouse to the middle of the picture, as a share of the video.
+            /// Distance from the mouse to the middle of the layer, as a share of the video.
             case move(UUID, dx: Double, dy: Double)
             /// The opposite corner, in view points, stays where it is.
             case resize(UUID, fixed: CGPoint, right: Double, down: Double)
@@ -50,11 +50,11 @@ struct LayerCanvas: NSViewRepresentable {
             return AVMakeRect(aspectRatio: editor.videoSize, insideRect: bounds)
         }
 
-        private func box(of layer: PictureLayer) -> CGRect {
+        private func box(of layer: Layer) -> CGRect {
             layer.rect(in: screen.size).offsetBy(dx: screen.minX, dy: screen.minY)
         }
 
-        private var selected: PictureLayer? {
+        private var selected: Layer? {
             editor.visibleLayers.first { $0.id == editor.selectedLayer }
         }
 
@@ -89,7 +89,7 @@ struct LayerCanvas: NSViewRepresentable {
                     return
                 }
             }
-            // The front picture is the last one.
+            // The front layer is the last one.
             guard let layer = editor.visibleLayers.last(where: { box(of: $0).contains(point) }) else {
                 editor.selectedLayer = nil
                 return
@@ -121,7 +121,7 @@ struct LayerCanvas: NSViewRepresentable {
                 // The proportions stay, so the larger of the two movements decides.
                 let across = (point.x - fixed.x) * right
                 let along = (point.y - fixed.y) * down * layer.aspect
-                let limits = PictureLayer.widths
+                let limits = Layer.widths
                 let width = min(max(limits.lowerBound, max(across, along) / screen.width), limits.upperBound)
                 let points = width * screen.width
                 editor.dragLayer(id, center: CGPoint(

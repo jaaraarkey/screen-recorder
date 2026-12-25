@@ -3,23 +3,35 @@ import CoreVideo
 import Foundation
 import ImageIO
 
-/// A picture shown over the video for some time. The file itself is never changed.
-struct PictureLayer: Codable, Equatable, Identifiable {
+/// A picture or a second video shown over the recording for some time. The file itself is never changed.
+struct Layer: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
-    /// Keeps access to the picture between launches.
+    /// Keeps access to the file between launches.
     var bookmark: Data
-    /// Where the picture appears, in seconds of the original recording, like an audio track.
+    /// Where the layer appears, in seconds of the original recording, like an audio track.
     var start: Double
     /// Seconds of the edited video.
     var length: Double
-    /// Middle of the picture as a share of the video size, counted from the top left corner.
+    /// Middle of the layer as a share of the video size, counted from the top left corner.
     var centerX = 0.5
     var centerY = 0.5
     /// Width as a share of the video width.
     var width: Double
     /// Width divided by height. Resizing keeps it.
     var aspect: Double
+    /// Only for video files.
+    var clip: Clip?
+
+    struct Clip: Codable, Equatable {
+        /// Seconds left out at the beginning of the file.
+        var skip = 0.0
+        /// Seconds of the whole file.
+        var fileLength: Double
+        var hasSound: Bool
+        var volume = 1.0
+        var isMuted = false
+    }
 
     static let shortest = 0.1
     static let widths = 0.02...4.0
@@ -34,6 +46,20 @@ struct PictureLayer: Codable, Equatable, Identifiable {
             width: pixelWidth,
             height: pixelHeight
         )
+    }
+
+    /// A video cannot last longer than its file.
+    mutating func trim(length newLength: Double) {
+        let longest = clip.map { $0.fileLength - $0.skip } ?? .infinity
+        length = max(Self.shortest, min(newLength, longest))
+    }
+
+    /// Leaves out the beginning of a video. The rest keeps its end in the file.
+    mutating func trim(skip newSkip: Double) {
+        guard let old = clip else { return }
+        let skip = min(max(0, newSkip), old.skip + length - Self.shortest)
+        clip?.skip = skip
+        trim(length: length + old.skip - skip)
     }
 
     /// The middle always stays inside the video, so a picture cannot get lost.

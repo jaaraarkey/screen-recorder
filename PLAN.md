@@ -60,7 +60,7 @@ How it will work:
 - **One drawing path.** The same code (Core Image, a custom AVFoundation compositor) draws the preview and the export, so they always match.
 - **No layers, no change.** A project without layers is previewed and exported exactly as in version 1.0.
 - **Time.** A layer starts at a moment of the original recording, like an audio track, so it stays with the picture after earlier cuts.
-- **Projects.** The format goes to version 3. Older projects open with their edits.
+- **Projects.** The format goes to version 3 with pictures and 4 with videos. Older projects open with their edits.
 - **Files.** Layers point to the user's own files, which are never changed.
 
 Stages:
@@ -68,9 +68,13 @@ Stages:
 - [x] **7. Picture layers.** Add PNG, JPEG or HEIC files with transparency, drag to move and resize in the preview, set start and length on the timeline, change the order, undo. Done when three layers look the same in the preview and the exported MP4 and survive an app restart.
   - Checked on 2026-12-26. In automated checks, preview and export frames with three pictures differed by less than 0.2% on average, and the layers came back after a restart.
   - Three pictures did not slow down the export of a 2560×1440 recording.
-  - With layers the video has a steady 30 frames per second, so the picture can be up to one frame (33 ms) behind the sound. This does not grow.
+  - With layers, new pictures appear on a steady rhythm of 30 per second, so the picture can be up to one frame (33 ms) behind the sound. This does not grow.
   - The preview, the exported video and reopening after a restart were also confirmed by hand.
-- [ ] **8. Video layers.** The same for video files, plus trimming, volume and mute for each one. Done when picture and sound of a video layer stay in sync to the end of a 10-minute video, and a 2560×1440 export runs at least as fast as real time.
+- [x] **8. Video layers.** The same for video files, plus trimming, volume and mute for each one. Done when picture and sound of a video layer stay in sync to the end of a 10-minute video, and a 2560×1440 export runs at least as fast as real time.
+  - Checked on 2026-12-26. In a 10-minute export the picture of the layer was 27 ms behind its sound from beginning to end (29–63 ms with a 29.97 fps file), without drift.
+  - A 2560×1440 export with one or two video layers ran 1.9–3.7 times as fast as real time.
+  - When the picture of a file ends before its sound, the last frame stays until the end. Before, exporting such a file with layers failed.
+  - The preview and the exported video were also confirmed by hand.
 - [ ] **9. Webcam bubble.** Record the camera together with the screen as a separate file, shown as a round or rounded layer that can be moved or removed later. Camera access is requested only when it is switched on. Done when the camera stays in sync with the screen after one hour.
 
 Not part of these stages: transitions, animation, text, green screen and filters.
@@ -91,3 +95,4 @@ New ideas go here and wait until the plan is finished.
 - [ ] Upload to YouTube from the app
 - [ ] Interface language choice: Ukrainian or English
 - [ ] Full mixer: equalizer and effects for each track
+- [ ] App icon in the Audorable colors

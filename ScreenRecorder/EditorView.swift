@@ -30,7 +30,7 @@ struct EditorView: View {
             }
         }
         .padding(16)
-        .frame(minWidth: 760, minHeight: 660)
+        .frame(minWidth: 860, minHeight: 660)
         .onAppear {
             range = TimelineRange(start: 0, length: max(editor.duration, 0.1))
             startKeys()
@@ -153,9 +153,9 @@ struct EditorView: View {
                 Button("Add Audio File…", systemImage: "plus") { editor.chooseSounds() }
                     .disabled(!editor.canAddTrack)
                     .help("Add music or other sound at the playhead")
-                Button("Add Picture…", systemImage: "photo") { editor.choosePictures() }
+                Button("Add Layer…", systemImage: "photo") { editor.chooseLayers() }
                     .disabled(!editor.canAddLayer)
-                    .help("Show a logo, screenshot or other picture over the video at the playhead")
+                    .help("Show a picture or another video over the recording at the playhead")
             case .starting:
                 ProgressView().controlSize(.small)
                 Text("Starting the microphone…")

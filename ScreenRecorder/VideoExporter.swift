@@ -29,7 +29,9 @@ final class VideoExporter: @unchecked Sendable {
         to url: URL,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws {
-        guard let video = try await composition.loadTracks(withMediaType: .video).first else {
+        let videos = try await composition.loadTracks(withMediaType: .video)
+        // The recording comes first, video layers follow.
+        guard let video = videos.first else {
             throw RecorderError.notAVideo
         }
         let (naturalSize, transform) = try await video.load(.naturalSize, .preferredTransform)
@@ -46,7 +48,7 @@ final class VideoExporter: @unchecked Sendable {
         ]
         let picture: AVAssetReaderOutput
         if let drawing {
-            let drawn = AVAssetReaderVideoCompositionOutput(videoTracks: [video], videoSettings: format)
+            let drawn = AVAssetReaderVideoCompositionOutput(videoTracks: videos, videoSettings: format)
             drawn.videoComposition = drawing
             picture = drawn
         } else {

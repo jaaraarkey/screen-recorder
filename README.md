@@ -2,7 +2,7 @@
 
 A native Mac app, written in Swift, for recording the screen and making simple edits. The goal is to record, cut out what is not needed, add audio tracks, and save a file ready for YouTube.
 
-**Status:** version 1.0 is finished: recording, trimming, added audio and MP4 export. Picture layers are the first part of version 2.
+**Status:** version 1.0 is finished: recording, trimming, added audio and MP4 export. Version 2 is in progress: picture and video layers work.
 
 ## What works now
 
@@ -15,7 +15,8 @@ A native Mac app, written in Swift, for recording the screen and making simple e
 - Record your voice while watching the video, with a choice of microphone
 - Add music or other audio files, up to 8 added tracks in total
 - Set the start and volume of each track, and the volume of the video's own sound
-- Show up to 8 pictures over the video (PNG, JPEG or HEIC): move and resize them in the preview, set when they appear and which one is in front
+- Show up to 8 pictures (PNG, JPEG or HEIC) and videos (MOV or MP4) over the recording: move and resize them in the preview, set when they appear and which one is in front
+- Trim each added video and set its volume
 - Export an MP4 for YouTube (H.264 video, AAC audio) with a progress bar and cancel
 - Edits are saved separately and come back when you reopen the recording. The original file is never changed
 
@@ -60,7 +61,7 @@ Every stage ends with a working app. The next one starts only after the previous
 Version 2 adds layers over the recording:
 
 - [x] **7. Picture layers.** Pictures with their own time, position and size.
-- [ ] **8. Video layers.** The same for video files, with trimming and volume.
+- [x] **8. Video layers.** The same for video files, with trimming and volume.
 - [ ] **9. Webcam bubble.** The camera recorded together with the screen, as a layer that can be moved or removed.
 
 Effects, transitions and uploading to YouTube from the app are not part of the first version.

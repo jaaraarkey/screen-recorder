@@ -23,7 +23,7 @@ struct TimelineRange: Equatable {
 
 /// Shows the whole recording with removed pieces dimmed.
 /// Click moves the playhead, drag selects, scroll moves along, pinch zooms.
-/// Pictures and added tracks are shown below the video and can be dragged. The ends of a picture can be dragged too.
+/// Layers and added tracks are shown below the video and can be dragged. The ends of a layer can be dragged too.
 struct TimelineView: View {
     @EnvironmentObject private var editor: EditorModel
     @Binding var range: TimelineRange
@@ -102,7 +102,7 @@ struct TimelineView: View {
             if let span = span(from: editor.editedStart(of: layer), length: layer.length),
                time >= span.start - reach, time <= span.end + reach {
                 editor.select(layer: layer.id)
-                // On a very short bar the middle still moves the whole picture.
+                // On a very short bar the middle still moves the whole layer.
                 let edge = min(reach, span.length / 4)
                 let part: LayerPart = time < span.start + edge ? .start(layer.id)
                     : time > span.end - edge ? .end(layer.id) : .whole(layer.id)
@@ -178,8 +178,8 @@ struct TimelineView: View {
         }
     }
 
-    /// The front picture is at the top.
-    private var frontFirst: [PictureLayer] { editor.layers.reversed() }
+    /// The front layer is at the top.
+    private var frontFirst: [Layer] { editor.layers.reversed() }
 
     private func span(of track: AudioTrack) -> TimeSpan? {
         span(from: editor.editedStart(of: track), length: track.playedLength)

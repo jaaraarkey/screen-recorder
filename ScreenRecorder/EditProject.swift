@@ -2,8 +2,8 @@ import Foundation
 
 /// The edits of one recording. The video file itself is never changed.
 struct EditProject: Codable {
-    /// 1: cuts. 2: audio tracks. 3: picture layers.
-    static let currentVersion = 3
+    /// 1: cuts. 2: audio tracks. 3: picture layers. 4: video layers.
+    static let currentVersion = 4
 
     var version = EditProject.currentVersion
     var id = UUID()
@@ -37,7 +37,7 @@ struct EditProject: Codable {
         videoBookmark = try values.decode(Data.self, forKey: .videoBookmark)
         edits.cuts = try values.decode(CutList.self, forKey: .cuts)
         edits.tracks = try values.decodeIfPresent([AudioTrack].self, forKey: .tracks) ?? []
-        edits.layers = try values.decodeIfPresent([PictureLayer].self, forKey: .layers) ?? []
+        edits.layers = try values.decodeIfPresent([Layer].self, forKey: .layers) ?? []
         edits.videoVolume = try values.decodeIfPresent(Double.self, forKey: .videoVolume) ?? 1
         edits.isVideoMuted = try values.decodeIfPresent(Bool.self, forKey: .isVideoMuted) ?? false
     }

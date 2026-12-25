@@ -12,7 +12,7 @@ struct TracksView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                // The front picture is at the top, the same as on the timeline.
+                // The front layer is at the top, the same as on the timeline.
                 ForEach(editor.layers.reversed()) { layer in
                     row(layer)
                 }
@@ -65,29 +65,41 @@ struct TracksView: View {
         }
     }
 
-    private func row(_ layer: PictureLayer) -> some View {
-        HStack(spacing: 10) {
-            name(layer.name, icon: "photo", isMissing: editor.missingLayers.contains(layer.id))
+    private func row(_ layer: Layer) -> some View {
+        let isVideo = layer.clip != nil
+        return HStack(spacing: 10) {
+            name(layer.name, icon: isVideo ? "video" : "photo", isMissing: editor.missingLayers.contains(layer.id))
             Spacer()
             Text("Starts at").foregroundStyle(.secondary)
             TimeField(
                 seconds: editor.editedStart(of: layer),
                 label: "Start of \(layer.name)",
-                help: "When the picture appears in the edited video"
+                help: "When the layer appears in the edited video"
             ) { editor.setLayer(layer.id, start: $0) }
             Text("Lasts").foregroundStyle(.secondary)
             TimeField(
                 seconds: layer.length,
                 label: "Length of \(layer.name)",
-                help: "How long the picture stays"
+                help: "How long the layer stays"
             ) { editor.setLayer(layer.id, length: $0) }
+            if let clip = layer.clip {
+                Text("Skips").foregroundStyle(.secondary)
+                TimeField(
+                    seconds: clip.skip,
+                    label: "Time skipped in \(layer.name)",
+                    help: "How much to leave out at the beginning of this video"
+                ) { editor.setLayer(layer.id, skip: $0) }
+            }
             orderButton(layer, "Bring \(layer.name) forward", icon: "square.2.layers.3d.top.filled", toFront: true)
             orderButton(layer, "Send \(layer.name) backward", icon: "square.2.layers.3d.bottom.filled", toFront: false)
+            if let clip = layer.clip, clip.hasSound {
+                volume(layer.id, clip.volume, isMuted: clip.isMuted, of: layer.name)
+            }
             Button("Delete \(layer.name)", systemImage: "trash") { editor.deleteLayer(layer.id) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .frame(width: 24)
-                .help("Remove this picture from the video")
+                .help("Remove this layer from the video")
         }
         .frame(height: Self.rowHeight)
         .background(
@@ -98,12 +110,12 @@ struct TracksView: View {
         .onTapGesture { editor.select(layer: layer.id) }
     }
 
-    private func orderButton(_ layer: PictureLayer, _ title: String, icon: String, toFront: Bool) -> some View {
+    private func orderButton(_ layer: Layer, _ title: String, icon: String, toFront: Bool) -> some View {
         Button(title, systemImage: icon) { editor.reorderLayer(layer.id, toFront: toFront) }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .disabled(!editor.canReorder(layer.id, toFront: toFront))
-            .help(toFront ? "Move in front of the next picture" : "Move behind the next picture")
+            .help(toFront ? "Move in front of the next layer" : "Move behind the next layer")
     }
 
     private func name(_ text: String, icon: String, isMissing: Bool) -> some View {
@@ -161,7 +173,7 @@ private struct TimeField: View {
             .labelsHidden()
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
-            .frame(width: 84)
+            .frame(width: 72)
             .focused($isFocused)
             .onAppear { text = TimeText.long(seconds) }
             .onChange(of: seconds) { _, new in text = TimeText.long(new) }
